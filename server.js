@@ -47,6 +47,7 @@ function broadcast(event) {
 // --strict-mcp-config は付けない。作業フォルダやユーザー設定の MCP サーバもターミナルと同じく使えるようにするため。
 // ポート使用中で listen に失敗したときに claude だけ起動して残さないよう、listen 成功後に起動する。
 let claude = null;
+let turnActive = false;
 function startClaude() {
   claude = spawn(
     'claude',
@@ -72,7 +73,12 @@ function startClaude() {
 
   readline.createInterface({ input: claude.stdout }).on('line', (line) => {
     try {
-      broadcast(JSON.parse(line));
+      const event = JSON.parse(line);
+      // ターンは init で始まり result で終わる。バックグラウンド作業の完了通知でも
+      // 発言なしにターンが始まるため、送信の有無ではなく出力で判定する。
+      if (event.type === 'system' && event.subtype === 'init') turnActive = true;
+      if (event.type === 'result') turnActive = false;
+      broadcast(event);
     } catch (e) {
       broadcast({ type: 'webui_raw', text: line });
     }
@@ -91,12 +97,12 @@ function startClaude() {
 // 回答待ちの許可問い合わせ。id → { resolve, input }。
 const pendingPermissions = new Map();
 
-function answerPermission(id, decision) {
+function answerPermission(id, decision, label) {
   const pending = pendingPermissions.get(id);
   if (!pending) return false;
   pendingPermissions.delete(id);
   pending.resolve(decision);
-  broadcast({ type: 'webui_permission_answered', id, decision: decision ? decision.behavior : 'cancelled' });
+  broadcast({ type: 'webui_permission_answered', id, decision: label || (decision ? decision.behavior : 'cancelled') });
   return true;
 }
 
@@ -214,6 +220,27 @@ const server = http.createServer(async (req, res) => {
       ? { behavior: 'allow', updatedInput: pending.input }
       : { behavior: 'deny', message: 'ユーザーがブラウザで拒否しました。' };
     answerPermission(body.id, decision);
+    res.writeHead(204);
+    return res.end();
+  }
+
+  if (req.method === 'POST' && url.pathname === '/interrupt') {
+    if (!ALLOWED_ORIGINS.has(req.headers.origin || '')) return deny(res, 403, 'bad origin');
+    if (!tokenMatches(req.headers['x-webui-token'])) return deny(res, 403, 'bad token');
+    if (!claudeRunning()) return deny(res, 409, 'claude has exited');
+    if (!turnActive) return deny(res, 409, 'not responding');
+
+    // SIGINT だと claude ごと終了するため、Agent SDK と同じ stream-json の中断要求を送る（実機で確認済み）。
+    broadcast({ type: 'webui_interrupt_requested' });
+    claude.stdin.write(JSON.stringify({
+      type: 'control_request',
+      request_id: `interrupt-${crypto.randomUUID()}`,
+      request: { subtype: 'interrupt' },
+    }) + '\n');
+    // 中断で claude 側の問い合わせは無効になるが、permission-mcp.js の待ちは残るため、こちらで閉じる。
+    for (const id of [...pendingPermissions.keys()]) {
+      answerPermission(id, { behavior: 'deny', message: 'ユーザーが中断しました。' }, 'cancelled');
+    }
     res.writeHead(204);
     return res.end();
   }

@@ -14,6 +14,7 @@
   const toolUseIdsAskedByCard = new Set();
   let busy = false;
   let exited = false;
+  let interruptRequested = false;
 
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -42,7 +43,9 @@
   };
 
   const updateStatus = () => {
-    sendButton.disabled = busy || exited;
+    sendButton.disabled = exited;
+    sendButton.textContent = busy && !exited ? '停止' : '送信';
+    sendButton.classList.toggle('stop', busy && !exited);
     if (exited) statusEl.textContent = '終了しました';
     else if (permissionCards.size > 0) statusEl.textContent = '許可待ち';
     else statusEl.textContent = busy ? '応答中…' : '';
@@ -92,8 +95,12 @@
       setBusy(true);
     },
     system(ev) {
-      if (ev.subtype === 'init' && !log.querySelector('.system.init')) {
-        append(el('div', 'entry system init', `model: ${ev.model} / permission: ${ev.permissionMode}`));
+      if (ev.subtype === 'init') {
+        // バックグラウンド作業の完了通知では、発言なしにターンが始まる。
+        setBusy(true);
+        if (!log.querySelector('.system.init')) {
+          append(el('div', 'entry system init', `model: ${ev.model} / permission: ${ev.permissionMode}`));
+        }
       } else if (ev.subtype === 'permission_denied' && !toolUseIdsAskedByCard.has(ev.tool_use_id)) {
         append(el('div', 'entry error-line', `⛔ ${ev.tool_name} は止められました: ${ev.decision_reason || ev.message || ''}`));
       }
@@ -121,7 +128,7 @@
       const card = permissionCards.get(ev.id);
       if (!card) return;
       permissionCards.delete(ev.id);
-      const labels = { allow: '許可しました', deny: '拒否しました', cancelled: '取り消されました（Claude 側で中断）' };
+      const labels = { allow: '許可しました', deny: '拒否しました', cancelled: '取り消されました（中断）' };
       const actions = card.querySelector('.permission-actions');
       actions.replaceChildren(el('span', `permission-result ${ev.decision}`, labels[ev.decision] || ev.decision));
       card.classList.add('answered');
@@ -155,8 +162,13 @@
     result(ev) {
       const seconds = ev.duration_ms ? (ev.duration_ms / 1000).toFixed(1) : '-';
       const cost = typeof ev.total_cost_usd === 'number' ? ` / $${ev.total_cost_usd.toFixed(4)}` : '';
-      append(el('div', 'entry system', `— ${ev.subtype} / ${seconds}s${cost}`));
+      const label = interruptRequested && ev.subtype === 'error_during_execution' ? '中断しました' : ev.subtype;
+      append(el('div', 'entry system', `— ${label} / ${seconds}s${cost}`));
+      interruptRequested = false;
       setBusy(false);
+    },
+    webui_interrupt_requested() {
+      interruptRequested = true;
     },
     webui_stderr(ev) {
       append(el('div', 'entry error-line', ev.text));
@@ -199,9 +211,30 @@
     }
   };
 
+  const interrupt = async () => {
+    if (!busy || exited) return;
+    sendButton.disabled = true;
+    const res = await fetch('/interrupt', {
+      method: 'POST',
+      headers: { 'X-WebUI-Token': token },
+    });
+    if (!res.ok) {
+      append(el('div', 'entry error-line', `中断に失敗しました: ${res.status} ${await res.text()}`));
+    }
+    updateStatus();
+  };
+
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    send();
+    if (busy) interrupt();
+    else send();
+  });
+  document.addEventListener('keydown', (e) => {
+    // 日本語入力の変換中の Esc は変換の取り消しなので、停止に使わない。
+    if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229 && busy) {
+      e.preventDefault();
+      interrupt();
+    }
   });
   input.addEventListener('keydown', (e) => {
     // IME 変換確定の Enter で送信しないよう、Ctrl/Cmd+Enter のみ送信にする。
