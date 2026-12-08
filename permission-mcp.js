@@ -27,6 +27,7 @@ function askServer(args) {
           'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(body),
           'X-WebUI-Internal-Token': INTERNAL_TOKEN,
+          'X-WebUI-Session-Id': process.env.WEBUI_SESSION_ID || '',
         },
       },
       (res) => {

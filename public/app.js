@@ -1,6 +1,8 @@
 (() => {
   // claude の出力はすべて textContent で入れる。innerHTML を使うと出力中の HTML が実行されるため。
-  const token = new URLSearchParams(location.search).get('t') || '';
+  const params = new URLSearchParams(location.search);
+  const token = params.get('t') || '';
+  const sessionQuery = `s=${encodeURIComponent(params.get('s') || '')}`;
   const log = document.getElementById('log');
   const form = document.getElementById('form');
   const input = document.getElementById('input');
@@ -13,7 +15,8 @@
   // カードで拒否した操作は permission_denied も届くため、赤字の重複表示を避ける。
   const toolUseIdsAskedByCard = new Set();
   let busy = false;
-  let exited = false;
+  // claude が止まっている状態。発言すればサーバが起こし直すので、送信は止めない。
+  let stopped = false;
   let interruptRequested = false;
 
   const el = (tag, className, text) => {
@@ -43,12 +46,12 @@
   };
 
   const updateStatus = () => {
-    sendButton.disabled = exited;
-    sendButton.textContent = busy && !exited ? '停止' : '送信';
-    sendButton.classList.toggle('stop', busy && !exited);
-    if (exited) statusEl.textContent = '終了しました';
-    else if (permissionCards.size > 0) statusEl.textContent = '許可待ち';
-    else statusEl.textContent = busy ? '応答中…' : '';
+    sendButton.disabled = false;
+    sendButton.textContent = busy ? '停止' : '送信';
+    sendButton.classList.toggle('stop', busy);
+    if (permissionCards.size > 0) statusEl.textContent = '許可待ち';
+    else if (busy) statusEl.textContent = '応答中…';
+    else statusEl.textContent = stopped ? '停止中（次の発言で再開）' : '';
   };
 
   const setBusy = (value) => {
@@ -59,7 +62,7 @@
   const answerPermission = async (id, allow) => {
     const card = permissionCards.get(id);
     if (card) card.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-    const res = await fetch('/permission', {
+    const res = await fetch(`/permission?${sessionQuery}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-WebUI-Token': token },
       body: JSON.stringify({ id, allow }),
@@ -87,6 +90,8 @@
   const handlers = {
     webui_hello(ev) {
       cwdEl.textContent = ev.cwd;
+      stopped = !ev.running;
+      updateStatus();
     },
     webui_user(ev) {
       const wrap = entry('user', 'あなた');
@@ -97,6 +102,7 @@
     system(ev) {
       if (ev.subtype === 'init') {
         // バックグラウンド作業の完了通知では、発言なしにターンが始まる。
+        stopped = false;
         setBusy(true);
         if (!log.querySelector('.system.init')) {
           append(el('div', 'entry system init', `model: ${ev.model} / permission: ${ev.permissionMode}`));
@@ -177,14 +183,18 @@
       append(el('div', 'entry system', ev.text));
     },
     webui_exit(ev) {
-      exited = true;
-      const reason = ev.error || `code=${ev.code} signal=${ev.signal}`;
-      append(el('div', 'entry error-line', `claude が終了しました（${reason}）。サーバを再起動してください。`));
+      stopped = true;
+      if (ev.intentional) {
+        append(el('div', 'entry system', '— しばらく使われていないため claude を止めました。次の発言で再開します。'));
+      } else {
+        const reason = ev.error || `code=${ev.code} signal=${ev.signal}`;
+        append(el('div', 'entry error-line', `claude が終了しました（${reason}）。次の発言で起こし直します。`));
+      }
       setBusy(false);
     },
   };
 
-  const events = new EventSource(`/events?t=${encodeURIComponent(token)}`);
+  const events = new EventSource(`/events?t=${encodeURIComponent(token)}&${sessionQuery}`);
   events.onmessage = (message) => {
     const ev = JSON.parse(message.data);
     const handler = handlers[ev.type];
@@ -196,9 +206,9 @@
 
   const send = async () => {
     const text = input.value;
-    if (busy || exited || text.trim() === '') return;
+    if (busy || text.trim() === '') return;
     setBusy(true);
-    const res = await fetch('/send', {
+    const res = await fetch(`/send?${sessionQuery}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-WebUI-Token': token },
       body: JSON.stringify({ text }),
@@ -212,9 +222,9 @@
   };
 
   const interrupt = async () => {
-    if (!busy || exited) return;
+    if (!busy) return;
     sendButton.disabled = true;
-    const res = await fetch('/interrupt', {
+    const res = await fetch(`/interrupt?${sessionQuery}`, {
       method: 'POST',
       headers: { 'X-WebUI-Token': token },
     });

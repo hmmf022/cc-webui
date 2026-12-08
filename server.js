@@ -9,11 +9,12 @@ const readline = require('readline');
 const { spawn } = require('child_process');
 
 const PORT = Number(process.env.PORT || 8787);
-const WORK_DIR = path.resolve(process.argv[2] || process.cwd());
+const DEFAULT_DIR = path.resolve(process.argv[2] || process.cwd());
 const TOKEN = crypto.randomBytes(24).toString('hex');
 // permission-mcp.js 専用。ブラウザ用と分け、ブラウザ側から許可の問い合わせを偽装できないようにする。
 const INTERNAL_TOKEN = crypto.randomBytes(24).toString('hex');
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const IDLE_STOP_MS = Number(process.env.WEBUI_IDLE_STOP_SECONDS || 600) * 1000;
 
 // 0.0.0.0 にしない。外に出さない前提のため loopback だけで待ち受ける。
 const HOST = '127.0.0.1';
@@ -21,92 +22,159 @@ const ALLOWED_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
 const ALLOWED_ORIGINS = new Set([...ALLOWED_HOSTS].map((h) => `http://${h}`));
 
 const STATIC_FILES = {
-  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/chat': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/markdown.js': ['markdown.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
 };
 
-if (!fs.existsSync(WORK_DIR) || !fs.statSync(WORK_DIR).isDirectory()) {
-  console.error(`作業フォルダが存在しません: ${WORK_DIR}`);
+const isDirectory = (dir) => {
+  try {
+    return fs.statSync(dir).isDirectory();
+  } catch (e) {
+    return false;
+  }
+};
+
+if (!isDirectory(DEFAULT_DIR)) {
+  console.error(`作業フォルダが存在しません: ${DEFAULT_DIR}`);
   process.exit(1);
 }
 
-// ブラウザ再読み込み時に会話を復元できるよう、claude の出力をすべて保持して再送する。
-const history = [];
-const clients = new Set();
+// 会話 ID は claude の session_id と同じ値。新しい会話は --session-id で ID を先に決めて起動し、
+// 止めた会話は --resume で起こし直す（どちらも ID は変わらないことを実機で確認済み）。
+const sessions = new Map();
 
-function broadcast(event) {
-  history.push(event);
-  const data = `data: ${JSON.stringify(event)}\n\n`;
-  for (const res of clients) res.write(data);
+function createSession(id, cwd) {
+  const session = {
+    id,
+    cwd,
+    proc: null,
+    // 会話ファイルは最初のターンが始まるまで作られない。それまでは --resume できない。
+    hasConversation: false,
+    turnActive: false,
+    stopping: false,
+    // ブラウザ再読み込み時に会話を復元できるよう、claude の出力をすべて保持して再送する。
+    history: [],
+    clients: new Set(),
+    // 回答待ちの許可問い合わせ。id → { resolve, input }。
+    pendingPermissions: new Map(),
+    lastActivity: Date.now(),
+  };
+  sessions.set(id, session);
+  return session;
 }
 
-// 起動したまま保持し、stream-json で複数ターンを流し込む（1 サーバ起動 = 1 会話）。
+function broadcast(session, event) {
+  session.history.push(event);
+  session.lastActivity = Date.now();
+  const data = `data: ${JSON.stringify(event)}\n\n`;
+  for (const res of session.clients) res.write(data);
+}
+
+const isRunning = (session) => session.proc !== null && session.proc.exitCode === null && session.proc.signalCode === null;
+
 // ターミナルの auto モードと同じく、確認が要る操作だけ permission-mcp.js 経由でブラウザに聞く。
 // --strict-mcp-config は付けない。作業フォルダやユーザー設定の MCP サーバもターミナルと同じく使えるようにするため。
-// ポート使用中で listen に失敗したときに claude だけ起動して残さないよう、listen 成功後に起動する。
-let claude = null;
-let turnActive = false;
-function startClaude() {
-  claude = spawn(
+function startProcess(session) {
+  const proc = spawn(
     'claude',
     [
       '-p',
       '--input-format', 'stream-json',
       '--output-format', 'stream-json',
       '--verbose',
+      ...(session.hasConversation ? ['--resume', session.id] : ['--session-id', session.id]),
       '--permission-mode', 'auto',
       '--mcp-config', JSON.stringify({
         mcpServers: {
           webui: {
             command: process.execPath,
             args: [path.join(__dirname, 'permission-mcp.js')],
-            env: { WEBUI_PORT: String(PORT), WEBUI_INTERNAL_TOKEN: INTERNAL_TOKEN },
+            env: {
+              WEBUI_PORT: String(PORT),
+              WEBUI_INTERNAL_TOKEN: INTERNAL_TOKEN,
+              WEBUI_SESSION_ID: session.id,
+            },
           },
         },
       }),
       '--permission-prompt-tool', 'mcp__webui__approve',
     ],
-    { cwd: WORK_DIR, stdio: ['pipe', 'pipe', 'pipe'] },
+    { cwd: session.cwd, stdio: ['pipe', 'pipe', 'pipe'] },
   );
+  session.proc = proc;
+  session.stopping = false;
+  session.turnActive = false;
 
-  readline.createInterface({ input: claude.stdout }).on('line', (line) => {
+  readline.createInterface({ input: proc.stdout }).on('line', (line) => {
     try {
       const event = JSON.parse(line);
       // ターンは init で始まり result で終わる。バックグラウンド作業の完了通知でも
       // 発言なしにターンが始まるため、送信の有無ではなく出力で判定する。
-      if (event.type === 'system' && event.subtype === 'init') turnActive = true;
-      if (event.type === 'result') turnActive = false;
-      broadcast(event);
+      if (event.type === 'system' && event.subtype === 'init') {
+        session.turnActive = true;
+        session.hasConversation = true;
+      }
+      if (event.type === 'result') session.turnActive = false;
+      broadcast(session, event);
     } catch (e) {
-      broadcast({ type: 'webui_raw', text: line });
+      broadcast(session, { type: 'webui_raw', text: line });
     }
   });
-  readline.createInterface({ input: claude.stderr }).on('line', (line) => {
-    broadcast({ type: 'webui_stderr', text: line });
+  readline.createInterface({ input: proc.stderr }).on('line', (line) => {
+    broadcast(session, { type: 'webui_stderr', text: line });
   });
-  claude.on('exit', (code, signal) => {
-    broadcast({ type: 'webui_exit', code, signal });
+  proc.on('exit', (code, signal) => {
+    session.turnActive = false;
+    cancelPendingPermissions(session, '会話のプロセスが終了しました。');
+    broadcast(session, { type: 'webui_exit', code, signal, intentional: session.stopping });
   });
-  claude.on('error', (err) => {
-    broadcast({ type: 'webui_exit', code: null, signal: null, error: err.message });
+  proc.on('error', (err) => {
+    broadcast(session, { type: 'webui_exit', code: null, signal: null, error: err.message });
   });
 }
 
-// 回答待ちの許可問い合わせ。id → { resolve, input }。
-const pendingPermissions = new Map();
+function stopProcess(session) {
+  if (!isRunning(session)) return Promise.resolve();
+  session.stopping = true;
+  // 待っている間に発言で起こし直されると session.proc が差し替わるため、止める対象を固定する。
+  const proc = session.proc;
+  return new Promise((resolve) => {
+    proc.once('exit', resolve);
+    proc.stdin.end();
+    proc.kill('SIGTERM');
+    setTimeout(() => {
+      if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL');
+    }, 5000).unref();
+  });
+}
 
-function answerPermission(id, decision, label) {
-  const pending = pendingPermissions.get(id);
+function answerPermission(session, id, decision, label) {
+  const pending = session.pendingPermissions.get(id);
   if (!pending) return false;
-  pendingPermissions.delete(id);
+  session.pendingPermissions.delete(id);
   pending.resolve(decision);
-  broadcast({ type: 'webui_permission_answered', id, decision: label || (decision ? decision.behavior : 'cancelled') });
+  broadcast(session, { type: 'webui_permission_answered', id, decision: label || (decision ? decision.behavior : 'cancelled') });
   return true;
 }
 
-const claudeRunning = () => claude !== null && claude.exitCode === null && claude.signalCode === null;
+function cancelPendingPermissions(session, message) {
+  for (const id of [...session.pendingPermissions.keys()]) {
+    answerPermission(session, id, { behavior: 'deny', message }, 'cancelled');
+  }
+}
+
+// 開いているタブがなく応答もしていない会話は、claude を止めてメモリを空ける。次の発言で --resume する。
+setInterval(() => {
+  const now = Date.now();
+  for (const session of sessions.values()) {
+    if (isRunning(session) && !session.turnActive && session.pendingPermissions.size === 0
+      && session.clients.size === 0 && now - session.lastActivity > IDLE_STOP_MS) {
+      stopProcess(session);
+    }
+  }
+}, Math.min(60 * 1000, IDLE_STOP_MS)).unref();
 
 function tokenMatches(given, expected = TOKEN) {
   if (typeof given !== 'string' || given.length !== expected.length) return false;
@@ -133,13 +201,32 @@ function readJsonBody(req, limit) {
     });
     req.on('end', () => {
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
       } catch (e) {
         reject(e);
       }
     });
     req.on('error', reject);
   });
+}
+
+// ブラウザからの操作系リクエストの共通検査。他サイトのページからの送信（CSRF）を Origin と合言葉で弾く。
+function checkBrowserPost(req, res) {
+  if (!ALLOWED_ORIGINS.has(req.headers.origin || '')) {
+    deny(res, 403, 'bad origin');
+    return false;
+  }
+  if (!tokenMatches(req.headers['x-webui-token'])) {
+    deny(res, 403, 'bad token');
+    return false;
+  }
+  return true;
+}
+
+function findSession(url, res) {
+  const session = sessions.get(url.searchParams.get('s') || '');
+  if (!session) deny(res, 404, 'no such session');
+  return session;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -166,26 +253,42 @@ const server = http.createServer(async (req, res) => {
     return res.end();
   }
 
-  // 以降は操作系。他サイトのページからの送信（CSRF）を合言葉で弾く。
-  // EventSource はヘッダを付けられないため /events だけクエリで受け取る。
+  // ダッシュボードができるまでの仮の入口。既定のフォルダで新しい会話を作り、そのチャット画面へ移す。
+  // 会話を作る副作用があるため合言葉を確認する。
+  if (req.method === 'GET' && url.pathname === '/') {
+    const t = url.searchParams.get('t');
+    if (!tokenMatches(t)) return deny(res, 403, 'bad token');
+    const session = createSession(crypto.randomUUID(), DEFAULT_DIR);
+    startProcess(session);
+    res.writeHead(302, { Location: `/chat?t=${encodeURIComponent(t)}&s=${session.id}` });
+    return res.end();
+  }
+
+  // EventSource はヘッダを付けられないため /events だけクエリで合言葉を受け取る。
   if (req.method === 'GET' && url.pathname === '/events') {
     if (!tokenMatches(url.searchParams.get('t'))) return deny(res, 403, 'bad token');
+    const session = findSession(url, res);
+    if (!session) return;
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-store',
       Connection: 'keep-alive',
     });
-    res.write(`data: ${JSON.stringify({ type: 'webui_hello', cwd: WORK_DIR })}\n\n`);
-    for (const event of history) res.write(`data: ${JSON.stringify(event)}\n\n`);
-    clients.add(res);
-    req.on('close', () => clients.delete(res));
+    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, running: isRunning(session) })}\n\n`);
+    for (const event of session.history) res.write(`data: ${JSON.stringify(event)}\n\n`);
+    session.clients.add(res);
+    session.lastActivity = Date.now();
+    req.on('close', () => {
+      session.clients.delete(res);
+      session.lastActivity = Date.now();
+    });
     return;
   }
 
   if (req.method === 'POST' && url.pathname === '/send') {
-    if (!ALLOWED_ORIGINS.has(req.headers.origin || '')) return deny(res, 403, 'bad origin');
-    if (!tokenMatches(req.headers['x-webui-token'])) return deny(res, 403, 'bad token');
-    if (!claudeRunning()) return deny(res, 409, 'claude has exited');
+    if (!checkBrowserPost(req, res)) return;
+    const session = findSession(url, res);
+    if (!session) return;
 
     let body;
     try {
@@ -196,17 +299,20 @@ const server = http.createServer(async (req, res) => {
     const text = typeof body.text === 'string' ? body.text : '';
     if (text.trim() === '') return deny(res, 400, 'empty');
 
+    // 止めた会話・異常終了した会話は、発言したときに起こし直す。
+    if (!isRunning(session)) startProcess(session);
     const message = { type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } };
     // claude の stdout には自分の発言が出てこないため、画面表示用に自分で流す。
-    broadcast({ type: 'webui_user', text });
-    claude.stdin.write(JSON.stringify(message) + '\n');
+    broadcast(session, { type: 'webui_user', text });
+    session.proc.stdin.write(JSON.stringify(message) + '\n');
     res.writeHead(204);
     return res.end();
   }
 
   if (req.method === 'POST' && url.pathname === '/permission') {
-    if (!ALLOWED_ORIGINS.has(req.headers.origin || '')) return deny(res, 403, 'bad origin');
-    if (!tokenMatches(req.headers['x-webui-token'])) return deny(res, 403, 'bad token');
+    if (!checkBrowserPost(req, res)) return;
+    const session = findSession(url, res);
+    if (!session) return;
 
     let body;
     try {
@@ -214,33 +320,32 @@ const server = http.createServer(async (req, res) => {
     } catch (e) {
       return deny(res, 400, 'bad body');
     }
-    const pending = pendingPermissions.get(body.id);
+    const pending = session.pendingPermissions.get(body.id);
     if (!pending) return deny(res, 404, 'no such permission request');
     const decision = body.allow === true
       ? { behavior: 'allow', updatedInput: pending.input }
       : { behavior: 'deny', message: 'ユーザーがブラウザで拒否しました。' };
-    answerPermission(body.id, decision);
+    answerPermission(session, body.id, decision);
     res.writeHead(204);
     return res.end();
   }
 
   if (req.method === 'POST' && url.pathname === '/interrupt') {
-    if (!ALLOWED_ORIGINS.has(req.headers.origin || '')) return deny(res, 403, 'bad origin');
-    if (!tokenMatches(req.headers['x-webui-token'])) return deny(res, 403, 'bad token');
-    if (!claudeRunning()) return deny(res, 409, 'claude has exited');
-    if (!turnActive) return deny(res, 409, 'not responding');
+    if (!checkBrowserPost(req, res)) return;
+    const session = findSession(url, res);
+    if (!session) return;
+    if (!isRunning(session)) return deny(res, 409, 'claude is not running');
+    if (!session.turnActive) return deny(res, 409, 'not responding');
 
     // SIGINT だと claude ごと終了するため、Agent SDK と同じ stream-json の中断要求を送る（実機で確認済み）。
-    broadcast({ type: 'webui_interrupt_requested' });
-    claude.stdin.write(JSON.stringify({
+    broadcast(session, { type: 'webui_interrupt_requested' });
+    session.proc.stdin.write(JSON.stringify({
       type: 'control_request',
       request_id: `interrupt-${crypto.randomUUID()}`,
       request: { subtype: 'interrupt' },
     }) + '\n');
     // 中断で claude 側の問い合わせは無効になるが、permission-mcp.js の待ちは残るため、こちらで閉じる。
-    for (const id of [...pendingPermissions.keys()]) {
-      answerPermission(id, { behavior: 'deny', message: 'ユーザーが中断しました。' }, 'cancelled');
-    }
+    cancelPendingPermissions(session, 'ユーザーが中断しました。');
     res.writeHead(204);
     return res.end();
   }
@@ -250,6 +355,8 @@ const server = http.createServer(async (req, res) => {
     // ブラウザからの POST には必ず Origin が付く。付いていれば内部呼び出しではない。
     if (req.headers.origin !== undefined) return deny(res, 403, 'not internal');
     if (!tokenMatches(req.headers['x-webui-internal-token'], INTERNAL_TOKEN)) return deny(res, 403, 'bad token');
+    const session = sessions.get(req.headers['x-webui-session-id'] || '');
+    if (!session) return deny(res, 404, 'no such session');
 
     let body;
     try {
@@ -259,10 +366,10 @@ const server = http.createServer(async (req, res) => {
     }
     const id = crypto.randomUUID();
     const input = body.input && typeof body.input === 'object' ? body.input : {};
-    const decided = new Promise((resolve) => pendingPermissions.set(id, { resolve, input }));
-    broadcast({ type: 'webui_permission', id, tool_name: body.tool_name, tool_use_id: body.tool_use_id, input });
+    const decided = new Promise((resolve) => session.pendingPermissions.set(id, { resolve, input }));
+    broadcast(session, { type: 'webui_permission', id, tool_name: body.tool_name, tool_use_id: body.tool_use_id, input });
     // claude 側が中断・終了して問い合わせが消えたら、カードを閉じる。
-    res.on('close', () => answerPermission(id, null));
+    res.on('close', () => answerPermission(session, id, null));
 
     const decision = await decided;
     if (decision === null || res.writableEnded || res.destroyed) return;
@@ -279,26 +386,21 @@ server.on('error', (err) => {
 });
 
 server.listen(PORT, HOST, () => {
-  startClaude();
-  console.log(`作業フォルダ: ${WORK_DIR}`);
-  console.log(`開く URL:    http://localhost:${PORT}/?t=${TOKEN}`);
+  console.log(`既定の作業フォルダ: ${DEFAULT_DIR}`);
+  console.log(`開く URL:          http://localhost:${PORT}/?t=${TOKEN}`);
 });
 
-// 先に process.exit すると claude の終了を見届けられないため、終了を待ってから抜ける。
-// 応答中などで止まらない場合に備え、5 秒で SIGKILL する。
+// 先に process.exit すると claude の終了を見届けられないため、全会話の終了を待ってから抜ける。
 let shuttingDown = false;
-function shutdown() {
+async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   server.close();
-  if (!claudeRunning()) process.exit(0);
-  claude.once('exit', () => process.exit(0));
-  claude.stdin.end();
-  claude.kill('SIGTERM');
-  setTimeout(() => {
-    claude.kill('SIGKILL');
-    process.exit(0);
-  }, 5000).unref();
+  for (const session of sessions.values()) {
+    for (const res of session.clients) res.end();
+  }
+  await Promise.all([...sessions.values()].map(stopProcess));
+  process.exit(0);
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
