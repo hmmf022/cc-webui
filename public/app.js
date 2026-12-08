@@ -131,7 +131,7 @@
       for (const block of ev.message.content || []) {
         if (block.type === 'text' && block.text.trim() !== '') {
           const wrap = entry('assistant', 'Claude');
-          wrap.appendChild(el('div', 'text', block.text));
+          wrap.appendChild(window.renderMarkdown(block.text));
           append(wrap);
         } else if (block.type === 'tool_use') {
           toolNames.set(block.id, block.name);
