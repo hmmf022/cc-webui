@@ -11,6 +11,8 @@ const { spawn } = require('child_process');
 const PORT = Number(process.env.PORT || 8787);
 const WORK_DIR = path.resolve(process.argv[2] || process.cwd());
 const TOKEN = crypto.randomBytes(24).toString('hex');
+// permission-mcp.js 専用。ブラウザ用と分け、ブラウザ側から許可の問い合わせを偽装できないようにする。
+const INTERNAL_TOKEN = crypto.randomBytes(24).toString('hex');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
 // 0.0.0.0 にしない。外に出さない前提のため loopback だけで待ち受ける。
@@ -40,7 +42,8 @@ function broadcast(event) {
 }
 
 // 起動したまま保持し、stream-json で複数ターンを流し込む（1 サーバ起動 = 1 会話）。
-// 許可が要る操作は、ブラウザで答える仕組みができるまで自動拒否にしておく。
+// ターミナルの auto モードと同じく、確認が要る操作だけ permission-mcp.js 経由でブラウザに聞く。
+// --strict-mcp-config は付けない。作業フォルダやユーザー設定の MCP サーバもターミナルと同じく使えるようにするため。
 // ポート使用中で listen に失敗したときに claude だけ起動して残さないよう、listen 成功後に起動する。
 let claude = null;
 function startClaude() {
@@ -51,7 +54,17 @@ function startClaude() {
       '--input-format', 'stream-json',
       '--output-format', 'stream-json',
       '--verbose',
-      '--permission-prompts', 'none',
+      '--permission-mode', 'auto',
+      '--mcp-config', JSON.stringify({
+        mcpServers: {
+          webui: {
+            command: process.execPath,
+            args: [path.join(__dirname, 'permission-mcp.js')],
+            env: { WEBUI_PORT: String(PORT), WEBUI_INTERNAL_TOKEN: INTERNAL_TOKEN },
+          },
+        },
+      }),
+      '--permission-prompt-tool', 'mcp__webui__approve',
     ],
     { cwd: WORK_DIR, stdio: ['pipe', 'pipe', 'pipe'] },
   );
@@ -74,11 +87,23 @@ function startClaude() {
   });
 }
 
+// 回答待ちの許可問い合わせ。id → { resolve, input }。
+const pendingPermissions = new Map();
+
+function answerPermission(id, decision) {
+  const pending = pendingPermissions.get(id);
+  if (!pending) return false;
+  pendingPermissions.delete(id);
+  pending.resolve(decision);
+  broadcast({ type: 'webui_permission_answered', id, decision: decision ? decision.behavior : 'cancelled' });
+  return true;
+}
+
 const claudeRunning = () => claude !== null && claude.exitCode === null && claude.signalCode === null;
 
-function tokenMatches(given) {
-  if (typeof given !== 'string' || given.length !== TOKEN.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(given), Buffer.from(TOKEN));
+function tokenMatches(given, expected = TOKEN) {
+  if (typeof given !== 'string' || given.length !== expected.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected));
 }
 
 function deny(res, status, message) {
@@ -170,6 +195,51 @@ const server = http.createServer(async (req, res) => {
     claude.stdin.write(JSON.stringify(message) + '\n');
     res.writeHead(204);
     return res.end();
+  }
+
+  if (req.method === 'POST' && url.pathname === '/permission') {
+    if (!ALLOWED_ORIGINS.has(req.headers.origin || '')) return deny(res, 403, 'bad origin');
+    if (!tokenMatches(req.headers['x-webui-token'])) return deny(res, 403, 'bad token');
+
+    let body;
+    try {
+      body = await readJsonBody(req, 64 * 1024);
+    } catch (e) {
+      return deny(res, 400, 'bad body');
+    }
+    const pending = pendingPermissions.get(body.id);
+    if (!pending) return deny(res, 404, 'no such permission request');
+    const decision = body.allow === true
+      ? { behavior: 'allow', updatedInput: pending.input }
+      : { behavior: 'deny', message: 'ユーザーがブラウザで拒否しました。' };
+    answerPermission(body.id, decision);
+    res.writeHead(204);
+    return res.end();
+  }
+
+  // permission-mcp.js からの問い合わせ。ブラウザの回答が届くまでレスポンスを保留する。
+  if (req.method === 'POST' && url.pathname === '/internal/permission') {
+    // ブラウザからの POST には必ず Origin が付く。付いていれば内部呼び出しではない。
+    if (req.headers.origin !== undefined) return deny(res, 403, 'not internal');
+    if (!tokenMatches(req.headers['x-webui-internal-token'], INTERNAL_TOKEN)) return deny(res, 403, 'bad token');
+
+    let body;
+    try {
+      body = await readJsonBody(req, 1024 * 1024);
+    } catch (e) {
+      return deny(res, 400, 'bad body');
+    }
+    const id = crypto.randomUUID();
+    const input = body.input && typeof body.input === 'object' ? body.input : {};
+    const decided = new Promise((resolve) => pendingPermissions.set(id, { resolve, input }));
+    broadcast({ type: 'webui_permission', id, tool_name: body.tool_name, tool_use_id: body.tool_use_id, input });
+    // claude 側が中断・終了して問い合わせが消えたら、カードを閉じる。
+    res.on('close', () => answerPermission(id, null));
+
+    const decision = await decided;
+    if (decision === null || res.writableEnded || res.destroyed) return;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify(decision));
   }
 
   deny(res, 404, 'not found');

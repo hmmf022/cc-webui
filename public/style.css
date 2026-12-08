@@ -70,3 +70,25 @@ button {
   cursor: pointer;
 }
 button:disabled { background: #3a3b3f; color: #8c8c8c; cursor: default; }
+.permission {
+  background: #3a3220;
+  border: 1px solid #b58b2a;
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+.permission.answered { background: #26272b; border-color: #3a3b3f; }
+.permission-title { font-weight: bold; margin-bottom: 4px; }
+.permission pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 300px;
+  overflow-y: auto;
+  font-size: 12px;
+  margin: 4px 0 8px;
+}
+.permission-actions { display: flex; gap: 8px; }
+.permission-actions button { padding: 6px 20px; }
+.permission-actions button.reject { background: #7a3b3b; }
+.permission-result { font-size: 12px; }
+.permission-result.allow { color: #b5cea8; }
+.permission-result.deny, .permission-result.cancelled { color: #f48771; }

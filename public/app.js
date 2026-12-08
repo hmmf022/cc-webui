@@ -9,6 +9,9 @@
   const statusEl = document.getElementById('status');
 
   const toolNames = new Map();
+  const permissionCards = new Map();
+  // カードで拒否した操作は permission_denied も届くため、赤字の重複表示を避ける。
+  const toolUseIdsAskedByCard = new Set();
   let busy = false;
   let exited = false;
 
@@ -38,10 +41,30 @@
     return details;
   };
 
+  const updateStatus = () => {
+    sendButton.disabled = busy || exited;
+    if (exited) statusEl.textContent = '終了しました';
+    else if (permissionCards.size > 0) statusEl.textContent = '許可待ち';
+    else statusEl.textContent = busy ? '応答中…' : '';
+  };
+
   const setBusy = (value) => {
     busy = value;
-    sendButton.disabled = busy || exited;
-    statusEl.textContent = exited ? '終了しました' : busy ? '応答中…' : '';
+    updateStatus();
+  };
+
+  const answerPermission = async (id, allow) => {
+    const card = permissionCards.get(id);
+    if (card) card.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    const res = await fetch('/permission', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-WebUI-Token': token },
+      body: JSON.stringify({ id, allow }),
+    });
+    if (!res.ok) {
+      if (card) card.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+      append(el('div', 'entry error-line', `回答の送信に失敗しました: ${res.status} ${await res.text()}`));
+    }
   };
 
   const toolResultText = (content) => {
@@ -71,7 +94,38 @@
     system(ev) {
       if (ev.subtype === 'init' && !log.querySelector('.system.init')) {
         append(el('div', 'entry system init', `model: ${ev.model} / permission: ${ev.permissionMode}`));
+      } else if (ev.subtype === 'permission_denied' && !toolUseIdsAskedByCard.has(ev.tool_use_id)) {
+        append(el('div', 'entry error-line', `⛔ ${ev.tool_name} は止められました: ${ev.decision_reason || ev.message || ''}`));
       }
+    },
+    webui_permission(ev) {
+      if (ev.tool_use_id) toolUseIdsAskedByCard.add(ev.tool_use_id);
+      const card = entry('permission', '許可の確認');
+      card.appendChild(el('div', 'permission-title', summarizeInput(ev.tool_name, ev.input)));
+      card.appendChild(el('pre', '', JSON.stringify(ev.input, null, 2)));
+      const actions = el('div', 'permission-actions');
+      const allow = el('button', 'allow', '許可');
+      const reject = el('button', 'reject', '拒否');
+      allow.type = 'button';
+      reject.type = 'button';
+      allow.addEventListener('click', () => answerPermission(ev.id, true));
+      reject.addEventListener('click', () => answerPermission(ev.id, false));
+      actions.appendChild(allow);
+      actions.appendChild(reject);
+      card.appendChild(actions);
+      permissionCards.set(ev.id, card);
+      append(card);
+      updateStatus();
+    },
+    webui_permission_answered(ev) {
+      const card = permissionCards.get(ev.id);
+      if (!card) return;
+      permissionCards.delete(ev.id);
+      const labels = { allow: '許可しました', deny: '拒否しました', cancelled: '取り消されました（Claude 側で中断）' };
+      const actions = card.querySelector('.permission-actions');
+      actions.replaceChildren(el('span', `permission-result ${ev.decision}`, labels[ev.decision] || ev.decision));
+      card.classList.add('answered');
+      updateStatus();
     },
     assistant(ev) {
       for (const block of ev.message.content || []) {
