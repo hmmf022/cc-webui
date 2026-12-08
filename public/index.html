@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Claude Code Web UI</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <span class="title">Claude Code</span>
+    <span id="cwd" class="meta"></span>
+    <span id="status" class="meta"></span>
+  </header>
+  <main id="log"></main>
+  <form id="form">
+    <textarea id="input" rows="3" placeholder="Ctrl+Enter で送信"></textarea>
+    <button id="send" type="submit">送信</button>
+  </form>
+  <script src="/app.js"></script>
+</body>
+</html>
