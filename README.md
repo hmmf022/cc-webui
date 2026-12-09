@@ -15,6 +15,8 @@ The UI text is in Japanese.
 - **Add terminal conversations**: Enter a `session_id` to add a conversation started in the terminal and continue it. The original working folder is detected automatically; if it cannot be determined, candidates are offered
 - **Resume**: After a server restart, past exchanges (including permission cards, durations and interruption markers) are shown and you can continue from where you left off
 - **Embedded HTML reports**: `.html` files written by Claude are displayed inside the conversation. You can also open one by clicking an `xxx.html` path in a reply
+- **Diff (PR-style)**: The 差分 button in a conversation's header shows the git changes in its working folder like GitHub's pull request page — from the branch point to uncommitted work, in Split or Unified view, with a Commits tab to step through one commit at a time. It refreshes automatically when a response ends
+- **Comments on the diff**: Click a line number (Shift-click for a range) to comment on it. Collect comments and send them together (まとめて送る), or send one right away (すぐ送る). They are sent to Claude as a message with the file, lines and code attached; if Claude is responding, they are sent when it finishes
 - **Light / dark**: Follows the OS setting and can be toggled with the button at the top right
 
 ## Requirements
@@ -77,6 +79,7 @@ It is meant for a single user on their own machine.
 - The pages use a CSP that blocks scripts and connections other than this server, and are built with `textContent` only (no `innerHTML`)
 - Embedded HTML reports are shown in a sandbox. Their scripts run, but cannot touch this UI, cookies, storage or the API. Only files inside the conversation's working folder are served
 - Reports may still load CDN libraries and external images (e.g. for charts)
+- The diff view runs read-only git commands without a shell, and only accepts branch names and commit IDs that actually exist
 
 ## Limitations
 
