@@ -1,0 +1,88 @@
+# Claude Code Web UI
+
+🇯🇵 [日本語版はこちら](README.ja.md)
+
+A local-only chat interface for using [Claude Code](https://claude.com/claude-code) from your browser. It simply launches the `claude` command on your own machine and relays its input and output; authentication is Claude Code's own login. No external packages are used — only the Node.js standard library and browser APIs.
+
+The UI text is in Japanese.
+
+## Features
+
+- **Chat**: Replies are rendered as Markdown. Tool calls and their results are shown collapsed
+- **Approve in the browser**: Runs in auto mode and shows a permission card only for actions that need confirmation. Answer with Allow / Deny
+- **Interrupt**: Stop a response with the Stop button or Esc (same as Esc in the terminal)
+- **Dashboard**: Lists conversations and opens each one in its own tab. "Waiting for permission" and "responding" are shown in the list and in the tab title
+- **Add terminal conversations**: Enter a `session_id` to add a conversation started in the terminal and continue it. The original working folder is detected automatically; if it cannot be determined, candidates are offered
+- **Resume**: After a server restart, past exchanges (including permission cards, durations and interruption markers) are shown and you can continue from where you left off
+- **Embedded HTML reports**: `.html` files written by Claude are displayed inside the conversation. You can also open one by clicking an `xxx.html` path in a reply
+- **Light / dark**: Follows the OS setting and can be toggled with the button at the top right
+
+## Requirements
+
+- Node.js (tested with v24.21.0)
+- Claude Code (the `claude` command on your PATH, logged in)
+
+## Usage
+
+```bash
+cd cc-webui
+node server.js /path/to/project
+```
+
+The URL to open is printed on startup:
+
+```
+既定の作業フォルダ: /path/to/project
+開く URL:          http://localhost:8787/?t=...
+```
+
+Open that URL in your browser to get the dashboard.
+
+- **New conversation**: Enter a working folder (absolute path) and press 新しい会話. The conversation opens in a new tab
+- **Add a terminal conversation**: Enter the `session_id` of a `claude` session and press 追加
+- **Send**: Ctrl+Enter
+- **Stop**: Esc or 停止
+
+If the working folder is omitted, the folder where you ran `node server.js` becomes the default.
+
+## Configuration (environment variables)
+
+| Variable | Default | Description |
+|---|---|---|
+| `PORT` | `8787` | Port to listen on |
+| `WEBUI_IDLE_STOP_SECONDS` | `600` | Seconds before the `claude` process of a conversation with no open tab is stopped. It resumes on the next message |
+| `WEBUI_DATA_DIR` | `~/.local/share/cc-webui/sessions` | Where this UI's own records (see below) are stored |
+| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's config folder. Conversation files are read from its `projects/` |
+
+## What is stored
+
+Claude Code already stores conversation content under `~/.claude/projects/`, so it is not duplicated. The history is rebuilt from there when displayed.
+
+This UI only stores what Claude Code's files do not contain:
+
+- Conversation list info (working folder, title, etc.)
+- Answers to permission cards
+- Turn results (duration, cost)
+- Interruption and stop markers
+
+Folders are created with mode `700` and files with `600`.
+
+## Security design
+
+It is meant for a single user on their own machine.
+
+- Listens on `127.0.0.1` only
+- Requires a token generated at each startup (`?t=` in the URL)
+- POST requests are checked by Origin; the Host header is also checked (against DNS rebinding)
+- The pages use a CSP that blocks scripts and connections other than this server, and are built with `textContent` only (no `innerHTML`)
+- Embedded HTML reports are shown in a sandbox. Their scripts run, but cannot touch this UI, cookies, storage or the API. Only files inside the conversation's working folder are served
+- Reports may still load CDN libraries and external images (e.g. for charts)
+
+## Limitations
+
+- Actions blocked automatically by the auto mode classifier are designed to be shown as a red line, but such a block could not be reproduced, so this display is untested
+- Tested on Linux (WSL2) with Chromium
+
+## License
+
+[MIT](LICENSE)
