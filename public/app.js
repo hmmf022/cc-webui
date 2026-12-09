@@ -267,7 +267,21 @@
     return hint ? `${name}: ${String(hint).split('\n')[0].slice(0, 120)}` : name;
   };
 
+  // セッション同士のメッセージ。返信の宛先は接続先の文字列（uds:…）になるため、
+  // 以前そこから届いたメッセージで分かった名前に置き換えて出す。
+  const peerNames = new Map();
+  const peerLabel = (to) => peerNames.get(to) || (/^[a-z]+:/i.test(to) ? t('peer.unknown') : to);
+  const peerCard = (cls, label, body) => {
+    const wrap = entry(`peer ${cls}`, label);
+    wrap.appendChild(el('div', 'text', body));
+    return wrap;
+  };
+
   const handlers = {
+    webui_peer(ev) {
+      if (ev.from && ev.name) peerNames.set(ev.from, ev.name);
+      append(peerCard('peer-in', t('peer.from', { name: ev.name || t('peer.unknown') }), ev.body));
+    },
     webui_hello(ev) {
       cwdEl.textContent = ev.cwd;
       sessionCwd = ev.cwd;
@@ -370,6 +384,11 @@
           append(wrap);
         } else if (block.type === 'tool_use') {
           toolNames.set(block.id, block.name);
+          const sent = block.input || {};
+          if (block.name === 'SendMessage' && typeof sent.to === 'string' && typeof sent.message === 'string') {
+            append(peerCard('peer-out', t('peer.to', { name: peerLabel(sent.to) }), sent.message));
+            continue;
+          }
           const target = block.input && block.input.file_path;
           if ((block.name === 'Write' || block.name === 'Edit') && typeof target === 'string' && /\.html?$/i.test(target)) {
             pendingHtmlWrites.set(block.id, target);

@@ -181,6 +181,9 @@ function startProcess(session) {
     { cwd: session.cwd, stdio: ['pipe', 'pipe', 'pipe'] },
   );
   session.proc = proc;
+  // 届いたメッセージは会話記録から読む。今ある分は読み直し（rebuildHistory）で出ているので、末尾から読む。
+  const transcript = store.findTranscript(session.id, session.cwd);
+  session.transcriptOffset = transcript ? fs.statSync(transcript).size : 0;
   session.stopping = false;
   session.turnActive = false;
   notifyDashboard();
@@ -190,6 +193,11 @@ function startProcess(session) {
       const event = JSON.parse(line);
       // ターンは init で始まり result で終わる。バックグラウンド作業の完了通知でも
       // 発言なしにターンが始まるため、送信の有無ではなく出力で判定する。
+      // 別のセッションから届いたメッセージは、返事より先に出す。claude が会話記録に書くのは
+      // 番が始まった（init）後のことがあるため、init だけでなく出力のたびに読む。
+      if (event.type === 'assistant' || event.type === 'user' || event.type === 'result' || (event.type === 'system' && event.subtype === 'init')) {
+        broadcastPeerMessages(session);
+      }
       if (event.type === 'system' && event.subtype === 'init') {
         session.turnActive = true;
         if (!session.meta.hasConversation) touchMeta(session, { hasConversation: true });
@@ -233,6 +241,21 @@ function stopProcess(session, reason) {
       if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL');
     }, 5000).unref();
   });
+}
+
+function broadcastPeerMessages(session) {
+  const file = store.findTranscript(session.id, session.cwd);
+  if (!file) return;
+  const { events, offset } = store.readPeerMessagesSince(file, session.transcriptOffset || 0);
+  session.transcriptOffset = offset;
+  // 本文は会話記録にあるので、画面用の記録（ui-events）には書かない。書くと読み直しで二重に出る。
+  const history = ensureHistory(session);
+  for (const ev of events) {
+    if (history.some((h) => h.type === 'webui_peer' && h.uuid === ev.uuid)) continue;
+    history.push(ev);
+    const data = `data: ${JSON.stringify(ev)}\n\n`;
+    for (const res of session.clients) res.write(data);
+  }
 }
 
 // extra は画面に残す回答の中身（質問への答えなど）。読み直したときもカードに出せるよう記録に残す。

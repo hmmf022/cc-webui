@@ -152,9 +152,52 @@ const isInjectedText = (text) => {
 
 // Claude Code 内部ファイルの行を、画面が受け取る stream-json と同じ形のイベントに変換する。
 // やり取りの行の message.content は stream-json と同じ形であることを実機で確認済み。
+// 別のセッションから SendMessage で届いたメッセージ。会話記録には isMeta の発言として、
+// 送り手の名前と本文（origin）付きで残る。claude の出力には流れないため、記録から読む。
+function peerMessage(record) {
+  const origin = record && record.type === 'user' && !record.isSidechain ? record.origin : null;
+  if (!origin || origin.kind !== 'peer' || typeof origin.body !== 'string') return null;
+  return { type: 'webui_peer', uuid: record.uuid, from: String(origin.from || ''), name: String(origin.name || ''), body: origin.body, ts: record.timestamp || '' };
+}
+
+// 会話記録の offset バイト目以降から、届いたメッセージを読む。書きかけの最後の行は次回に回す。
+function readPeerMessagesSince(file, offset) {
+  let size;
+  try {
+    size = fs.statSync(file).size;
+  } catch (e) {
+    return { events: [], offset };
+  }
+  if (size <= offset) return { events: [], offset: Math.min(offset, size) };
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(size - offset);
+    fs.readSync(fd, buf, 0, buf.length, offset);
+    const end = buf.lastIndexOf(0x0a);
+    if (end < 0) return { events: [], offset };
+    const events = [];
+    for (const line of buf.subarray(0, end).toString('utf8').split('\n')) {
+      try {
+        const ev = peerMessage(JSON.parse(line));
+        if (ev) events.push(ev);
+      } catch (e) {
+        // 壊れた行は読み飛ばす。
+      }
+    }
+    return { events, offset: offset + end + 1 };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function transcriptToEvents(file) {
   const events = [];
   for (const record of readJsonLines(file)) {
+    const peer = peerMessage(record);
+    if (peer) {
+      events.push(peer);
+      continue;
+    }
     if (record.isSidechain || record.isMeta) continue;
     if (!record.message || (record.type !== 'user' && record.type !== 'assistant')) continue;
     const content = record.message.content;
@@ -228,4 +271,5 @@ module.exports = {
   findTranscript,
   detectFolderCandidates,
   rebuildHistory,
+  readPeerMessagesSince,
 };
