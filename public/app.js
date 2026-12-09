@@ -10,6 +10,11 @@
   const sendButton = document.getElementById('send');
   const cwdEl = document.getElementById('cwd');
   const statusEl = document.getElementById('status');
+  // 差分は会話と並べて見るため別のタブで開く。合言葉を引き継ぐので、開いた先から元の画面は触らせない。
+  document.getElementById('open-diff').addEventListener('click', () => {
+    const tab = window.open(`/diff?t=${encodeURIComponent(token)}&s=${encodeURIComponent(sessionId)}`, '_blank', 'noopener');
+    if (tab) tab.opener = null;
+  });
 
   const toolNames = new Map();
   const permissionCards = new Map();

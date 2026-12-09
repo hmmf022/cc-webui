@@ -34,6 +34,8 @@ const STATIC_FILES = {
   '/markdown.js': ['markdown.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/theme.js': ['theme.js', 'text/javascript; charset=utf-8'],
+  '/diff': ['diff.html', 'text/html; charset=utf-8'],
+  '/diff.js': ['diff.js', 'text/javascript; charset=utf-8'],
 };
 
 const { isDirectory } = store;
