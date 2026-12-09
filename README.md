@@ -10,8 +10,9 @@ The UI is shown in English or Japanese, following your browser's language settin
 
 - **Chat**: Replies are rendered as Markdown. Tool calls and their results are shown collapsed
 - **Approve in the browser**: Runs in auto mode and shows a permission card only for actions that need confirmation. Answer with Allow / Deny
+- **Questions and plans**: When Claude asks a question (AskUserQuestion), pick from the choices or type your own answer. A plan from plan mode is shown formatted; approve it, or send it back with what should change
 - **Interrupt**: Stop a response with the Stop button or Esc (same as Esc in the terminal)
-- **Dashboard**: Lists conversations and opens each one in its own tab. "Waiting for permission" and "responding" are shown in the list and in the tab title
+- **Dashboard**: Lists conversations and opens each one in its own tab. "Waiting for permission", "waiting for your answer" and "responding" are shown in the list and in the tab title
 - **Add terminal conversations**: Enter a `session_id` to add a conversation started in the terminal and continue it. The original working folder is detected automatically; if it cannot be determined, candidates are offered
 - **Resume**: After a server restart, past exchanges (including permission cards, durations and interruption markers) are shown and you can continue from where you left off
 - **Embedded HTML reports**: `.html` files written by Claude are displayed inside the conversation. You can also open one by clicking an `xxx.html` path in a reply
