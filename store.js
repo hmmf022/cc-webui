@@ -195,7 +195,7 @@ function rebuildHistory(meta) {
   const answers = new Map();
   const timeline = [];
   for (const ev of uiEvents) {
-    if (ev.type === 'webui_permission_answered' && ev.tool_use_id) answers.set(ev.tool_use_id, ev.decision);
+    if (ev.type === 'webui_permission_answered' && ev.tool_use_id) answers.set(ev.tool_use_id, ev);
     else timeline.push(ev);
   }
   timeline.push(...transcriptEvents);
@@ -209,7 +209,8 @@ function rebuildHistory(meta) {
     for (const block of ev.message.content) {
       if (block.type === 'tool_use' && answers.has(block.id)) {
         history.push({ type: 'webui_permission', id: block.id, tool_name: block.name, tool_use_id: block.id, input: block.input });
-        history.push({ type: 'webui_permission_answered', id: block.id, decision: answers.get(block.id) });
+        const { decision, answers: given } = answers.get(block.id);
+        history.push({ type: 'webui_permission_answered', id: block.id, decision, answers: given });
       }
     }
   }

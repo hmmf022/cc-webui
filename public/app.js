@@ -118,11 +118,14 @@
     sendButton.disabled = false;
     sendButton.textContent = busy ? t('chat.stop') : t('chat.send');
     sendButton.classList.toggle('stop', busy);
-    if (permissionCards.size > 0) statusEl.textContent = t('chat.statusPermission');
+    // 待っているのが質問カードだけなら「回答待ち」と出す。
+    const onlyQuestions = permissionCards.size > 0 && [...permissionCards.values()].every((c) => c.classList.contains('question-card'));
+    if (onlyQuestions) statusEl.textContent = t('chat.statusQuestion');
+    else if (permissionCards.size > 0) statusEl.textContent = t('chat.statusPermission');
     else if (busy) statusEl.textContent = t('chat.statusResponding');
     else statusEl.textContent = stopped ? t('chat.statusStopped') : '';
     // 別のタブで作業していても、タブの題名で許可待ち・応答中に気づけるようにする。
-    const prefix = permissionCards.size > 0 ? t('chat.titlePermission') : busy ? t('chat.titleResponding') : '';
+    const prefix = onlyQuestions ? t('chat.titleQuestion') : permissionCards.size > 0 ? t('chat.titlePermission') : busy ? t('chat.titleResponding') : '';
     document.title = `${prefix}${sessionTitle || t('chat.newTitle')} - Claude Code`;
   };
 
@@ -131,19 +134,85 @@
     updateStatus();
   };
 
-  const answerPermission = async (id, allow) => {
+  const answerPermission = async (id, allow, extra = {}) => {
     const card = permissionCards.get(id);
-    if (card) card.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    const controls = card ? [...card.querySelectorAll('button, input, textarea')] : [];
+    controls.forEach((b) => { b.disabled = true; });
     const res = await fetch(`/permission?${sessionQuery}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-WebUI-Token': token },
-      body: JSON.stringify({ id, allow }),
+      body: JSON.stringify({ id, allow, ...extra }),
     });
     if (!res.ok) {
-      if (card) card.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+      controls.forEach((b) => { b.disabled = false; });
       append(el('div', 'entry error-line', t('chat.answerFailed', { detail: `${res.status} ${await res.text()}` })));
     }
   };
+
+  // Claude からの質問（AskUserQuestion）。選択肢を押して選び、全問に答えると送れる。
+  // 複数選択は「, 」でつなぐ（ターミナルと同じ形。Claude にはそのまま届く）。
+  const questionCard = (ev) => {
+    const card = entry('permission question-card', t('ask.title'));
+    const chosen = ev.input.questions.map(() => new Set());
+    const others = [];
+    const submit = el('button', 'allow', t('ask.submit'));
+    const answerOf = (i) => {
+      const other = others[i].value.trim();
+      if (other) return other;
+      return ev.input.questions[i].options.filter((o) => chosen[i].has(o.label)).map((o) => o.label).join(', ');
+    };
+    const refresh = () => { submit.disabled = ev.input.questions.some((_, i) => !answerOf(i)); };
+    ev.input.questions.forEach((q, i) => {
+      const box = el('div', 'question');
+      if (q.header) box.appendChild(el('div', 'question-header', q.header));
+      box.appendChild(el('div', 'question-text', q.question));
+      if (q.multiSelect) box.appendChild(el('div', 'question-hint', t('ask.multi')));
+      const opts = el('div', 'question-options');
+      for (const o of q.options || []) {
+        const b = el('button', 'question-option');
+        b.type = 'button';
+        b.appendChild(el('span', 'option-label', o.label));
+        if (o.description) b.appendChild(el('span', 'option-desc', o.description));
+        b.addEventListener('click', () => {
+          if (q.multiSelect) {
+            if (chosen[i].has(o.label)) chosen[i].delete(o.label);
+            else chosen[i].add(o.label);
+          } else {
+            chosen[i].clear();
+            chosen[i].add(o.label);
+          }
+          for (const other of opts.children) other.classList.toggle('chosen', chosen[i].has(other.firstChild.textContent));
+          refresh();
+        });
+        opts.appendChild(b);
+      }
+      box.appendChild(opts);
+      const other = el('input', 'question-other');
+      other.type = 'text';
+      other.placeholder = t('ask.other');
+      other.addEventListener('input', refresh);
+      others.push(other);
+      box.appendChild(other);
+      card.appendChild(box);
+    });
+    const actions = el('div', 'permission-actions');
+    const skip = el('button', 'reject', t('ask.skip'));
+    submit.type = 'button';
+    skip.type = 'button';
+    submit.addEventListener('click', () => {
+      const answers = {};
+      ev.input.questions.forEach((q, i) => { answers[q.question] = answerOf(i); });
+      answerPermission(ev.id, true, { answers });
+    });
+    skip.addEventListener('click', () => answerPermission(ev.id, false));
+    actions.append(submit, skip);
+    card.appendChild(actions);
+    refresh();
+    return card;
+  };
+
+  const isQuestion = (ev) => ev.tool_name === 'AskUserQuestion' && ev.input && Array.isArray(ev.input.questions)
+    && ev.input.questions.every((q) => q && typeof q.question === 'string' && Array.isArray(q.options));
 
   const toolResultText = (content) => {
     if (typeof content === 'string') return content;
@@ -198,6 +267,13 @@
     },
     webui_permission(ev) {
       if (ev.tool_use_id) toolUseIdsAskedByCard.add(ev.tool_use_id);
+      if (isQuestion(ev)) {
+        const card = questionCard(ev);
+        permissionCards.set(ev.id, card);
+        append(card);
+        updateStatus();
+        return;
+      }
       const card = entry('permission', t('perm.title'));
       card.appendChild(el('div', 'permission-title', summarizeInput(ev.tool_name, ev.input)));
       card.appendChild(el('pre', '', JSON.stringify(ev.input, null, 2)));
@@ -221,7 +297,21 @@
       permissionCards.delete(ev.id);
       const labels = { allow: t('perm.allowed'), deny: t('perm.denied'), cancelled: t('perm.cancelled') };
       const actions = card.querySelector('.permission-actions');
-      actions.replaceChildren(el('span', `permission-result ${ev.decision}`, labels[ev.decision] || ev.decision));
+      if (card.classList.contains('question-card')) {
+        // 答えたあとは選択肢の代わりに「質問の見出し → 答え」を残す。
+        for (const box of card.querySelectorAll('.question-options, .question-other, .question-hint')) box.remove();
+        if (ev.decision === 'allow' && ev.answers) {
+          for (const box of card.querySelectorAll('.question')) {
+            const q = box.querySelector('.question-text').textContent;
+            box.appendChild(el('div', 'question-answer', `→ ${ev.answers[q] ?? ''}`));
+          }
+          actions.replaceChildren(el('span', 'permission-result allow', t('ask.answered')));
+        } else {
+          actions.replaceChildren(el('span', `permission-result ${ev.decision}`, ev.decision === 'deny' ? t('ask.skipped') : labels[ev.decision] || ev.decision));
+        }
+      } else {
+        actions.replaceChildren(el('span', `permission-result ${ev.decision}`, labels[ev.decision] || ev.decision));
+      }
       card.classList.add('answered');
       updateStatus();
     },

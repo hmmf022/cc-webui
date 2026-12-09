@@ -100,7 +100,10 @@ function broadcast(session, event) {
 }
 
 function statusOf(session) {
-  if (session.pendingPermissions.size > 0) return 'permission';
+  // 待っているのが Claude からの質問だけなら「回答待ち」。許可の確認が1つでもあれば「許可待ち」。
+  if (session.pendingPermissions.size > 0) {
+    return [...session.pendingPermissions.values()].every((p) => p.toolName === 'AskUserQuestion') ? 'question' : 'permission';
+  }
   if (session.turnActive) return 'responding';
   if (isRunning(session)) return 'idle';
   return 'stopped';
@@ -232,7 +235,8 @@ function stopProcess(session, reason) {
   });
 }
 
-function answerPermission(session, id, decision, label) {
+// extra は画面に残す回答の中身（質問への答えなど）。読み直したときもカードに出せるよう記録に残す。
+function answerPermission(session, id, decision, label, extra = {}) {
   const pending = session.pendingPermissions.get(id);
   if (!pending) return false;
   session.pendingPermissions.delete(id);
@@ -242,9 +246,23 @@ function answerPermission(session, id, decision, label) {
     id,
     tool_use_id: pending.toolUseId,
     decision: label || (decision ? decision.behavior : 'cancelled'),
+    ...extra,
   });
   notifyDashboard();
   return true;
+}
+
+// 画面から来た答えのうち、実際に聞かれた質問への文字列の答えだけを通す。全問に答えていなければ null。
+function questionAnswers(input, given) {
+  const questions = Array.isArray(input.questions) ? input.questions : [];
+  if (!given || typeof given !== 'object' || questions.length === 0) return null;
+  const answers = {};
+  for (const q of questions) {
+    const a = given[q.question];
+    if (typeof a !== 'string' || a.trim() === '') return null;
+    answers[q.question] = a.trim().slice(0, 4000);
+  }
+  return answers;
 }
 
 // Claude に渡す文（許可の拒否の理由）は、その会話を開いているブラウザの言語にする。
@@ -501,6 +519,18 @@ const server = http.createServer(async (req, res) => {
     }
     const pending = session.pendingPermissions.get(body.id);
     if (!pending) return deny(res, 404, 'no such permission request');
+    if (pending.toolName === 'AskUserQuestion') {
+      // 質問への答えは、質問の入力に answers（質問の文 → 答え）を足して返すと Claude に届く（実機で確認済み）。
+      if (body.allow !== true) {
+        answerPermission(session, body.id, { behavior: 'deny', message: msg(claudeLang(session), 'claude.userSkippedQuestions') });
+      } else {
+        const answers = questionAnswers(pending.input, body.answers);
+        if (!answers) return deny(res, 400, 'bad answers');
+        answerPermission(session, body.id, { behavior: 'allow', updatedInput: { ...pending.input, answers } }, 'allow', { answers });
+      }
+      res.writeHead(204);
+      return res.end();
+    }
     const decision = body.allow === true
       ? { behavior: 'allow', updatedInput: pending.input }
       : { behavior: 'deny', message: msg(claudeLang(session), 'claude.userDenied') };
@@ -546,7 +576,7 @@ const server = http.createServer(async (req, res) => {
     }
     const id = crypto.randomUUID();
     const input = body.input && typeof body.input === 'object' ? body.input : {};
-    const decided = new Promise((resolve) => session.pendingPermissions.set(id, { resolve, input, toolUseId: body.tool_use_id }));
+    const decided = new Promise((resolve) => session.pendingPermissions.set(id, { resolve, input, toolName: body.tool_name, toolUseId: body.tool_use_id }));
     broadcast(session, { type: 'webui_permission', id, tool_name: body.tool_name, tool_use_id: body.tool_use_id, input });
     notifyDashboard();
     // claude 側が中断・終了して問い合わせが消えたら、カードを閉じる。

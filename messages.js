@@ -10,6 +10,7 @@ const MESSAGES = {
     'log.url': '開く URL:          {url}',
 
     'claude.userDenied': 'ユーザーがブラウザで拒否しました。',
+    'claude.userSkippedQuestions': 'ユーザーは質問に答えませんでした。',
     'claude.userInterrupted': 'ユーザーが中断しました。',
     'claude.processEnded': '会話のプロセスが終了しました。',
     'claude.askFailed': 'Web UI に問い合わせできなかったため拒否しました: {detail}',
@@ -30,6 +31,7 @@ const MESSAGES = {
     'log.url': 'Open this URL:          {url}',
 
     'claude.userDenied': 'The user denied this in the browser.',
+    'claude.userSkippedQuestions': 'The user chose not to answer the questions.',
     'claude.userInterrupted': 'The user interrupted.',
     'claude.processEnded': 'The conversation process ended.',
     'claude.askFailed': 'Denied because the Web UI could not be asked: {detail}',

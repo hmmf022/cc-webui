@@ -709,7 +709,7 @@
     const me = ev.sessions.find((s) => s.id === sessionId);
     if (!me) return;
     if (me.title) document.title = t('diff.docTitleWith', { title: me.title });
-    const busy = (s) => s === 'responding' || s === 'permission';
+    const busy = (s) => s === 'responding' || s === 'permission' || s === 'question';
     if (busy(lastStatus) && !busy(me.status)) {
       // 書きかけのコメントがあるときは読み直さない（消えるため）。閉じたときに読み直す。
       if (composer && composer.querySelector('textarea').value.trim()) pendingReload = true;

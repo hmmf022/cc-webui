@@ -8,6 +8,7 @@
 
   const STATUS_LABELS = {
     permission: t('dash.statusPermission'),
+    question: t('dash.statusQuestion'),
     responding: t('dash.statusResponding'),
     idle: t('dash.statusIdle'),
     stopped: t('dash.statusStopped'),
