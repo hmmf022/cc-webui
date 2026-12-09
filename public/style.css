@@ -133,3 +133,30 @@ button:disabled { background: #3a3b3f; color: #8c8c8c; cursor: default; }
 .md th { background: #2b2d31; }
 .md strong { font-weight: 700; color: #ffffff; }
 button.stop { background: #7a3b3b; }
+body.dashboard main { padding: 16px 24px; }
+.panel { max-width: 1100px; margin: 0 0 24px; }
+.panel h2 { font-size: 15px; margin: 0 0 8px; }
+.row-form { display: flex; gap: 8px; max-width: 760px; }
+.row-form input {
+  flex: 1;
+  background: #2b2d31;
+  color: #dcdcdc;
+  border: 1px solid #3a3b3f;
+  border-radius: 4px;
+  padding: 6px 8px;
+  font: inherit;
+}
+.row-form button { padding: 6px 16px; }
+.hint { color: #8c8c8c; font-size: 12px; margin: 6px 0; }
+#add-candidates { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 4px 0 8px; }
+button.candidate { background: #2b3a4a; padding: 4px 10px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+table.sessions { border-collapse: collapse; width: 100%; }
+table.sessions th, table.sessions td { border-bottom: 1px solid #3a3b3f; padding: 6px 10px; text-align: left; vertical-align: top; }
+table.sessions th { color: #8c8c8c; font-weight: normal; font-size: 12px; }
+table.sessions td.state { white-space: nowrap; }
+table.sessions td.cwd, table.sessions td.time { color: #8c8c8c; font-size: 12px; white-space: nowrap; }
+table.sessions a { color: #6fa8f5; }
+tr.status-permission td.state { color: #e0b44c; font-weight: bold; }
+tr.status-responding td.state { color: #b5cea8; }
+tr.status-stopped td.state { color: #8c8c8c; }
+.badge { margin-left: 8px; font-size: 11px; color: #8c8c8c; border: 1px solid #3a3b3f; border-radius: 3px; padding: 0 4px; }

@@ -17,6 +17,7 @@
   let busy = false;
   // claude が止まっている状態。発言すればサーバが起こし直すので、送信は止めない。
   let stopped = false;
+  let sessionTitle = '';
   let interruptRequested = false;
 
   const el = (tag, className, text) => {
@@ -52,6 +53,9 @@
     if (permissionCards.size > 0) statusEl.textContent = '許可待ち';
     else if (busy) statusEl.textContent = '応答中…';
     else statusEl.textContent = stopped ? '停止中（次の発言で再開）' : '';
+    // 別のタブで作業していても、タブの題名で許可待ち・応答中に気づけるようにする。
+    const prefix = permissionCards.size > 0 ? '⚠ 許可待ち｜' : busy ? '● 応答中｜' : '';
+    document.title = `${prefix}${sessionTitle || '新しい会話'} - Claude Code`;
   };
 
   const setBusy = (value) => {
@@ -90,10 +94,19 @@
   const handlers = {
     webui_hello(ev) {
       cwdEl.textContent = ev.cwd;
+      sessionTitle = ev.title || '';
       stopped = !ev.running;
       updateStatus();
     },
+    webui_state(ev) {
+      stopped = !ev.running;
+      setBusy(ev.responding);
+    },
+    webui_notice(ev) {
+      append(el('div', 'entry error-line', ev.text));
+    },
     webui_user(ev) {
+      if (!sessionTitle) sessionTitle = ev.text.trim().split('\n')[0].slice(0, 80);
       const wrap = entry('user', 'あなた');
       wrap.appendChild(el('div', 'text', ev.text));
       append(wrap);
@@ -185,7 +198,8 @@
     webui_exit(ev) {
       stopped = true;
       if (ev.intentional) {
-        append(el('div', 'entry system', '— しばらく使われていないため claude を止めました。次の発言で再開します。'));
+        const why = ev.reason === 'shutdown' ? 'サーバを止めたため' : 'しばらく使われていないため';
+        append(el('div', 'entry system', `— ${why} claude を止めました。次の発言で再開します。`));
       } else {
         const reason = ev.error || `code=${ev.code} signal=${ev.signal}`;
         append(el('div', 'entry error-line', `claude が終了しました（${reason}）。次の発言で起こし直します。`));

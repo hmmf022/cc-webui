@@ -1,0 +1,206 @@
+'use strict';
+
+// 会話の一覧情報と、Claude Code の保存ファイルに残らない画面用の記録だけを持つ。
+// 会話の本文は Claude Code が ~/.claude/projects/ に保存しているため二重に持たず、表示時にそこから読む。
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const DATA_DIR = path.resolve(process.env.WEBUI_DATA_DIR || path.join(os.homedir(), '.local', 'share', 'cc-webui', 'sessions'));
+const CLAUDE_PROJECTS_DIR = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+
+// 会話 ID はファイルパスに使うため、UUID 以外は受け付けない（パストラバーサル対策）。
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const isValidSessionId = (id) => typeof id === 'string' && SESSION_ID.test(id);
+
+// 画面用の記録のうち保存するもの。本文（発言・返答・道具）は Claude Code 側にあるので持たない。
+const UI_EVENT_TYPES = new Set(['webui_permission_answered', 'result', 'webui_interrupt_requested', 'webui_exit']);
+
+const sessionDir = (id) => path.join(DATA_DIR, id);
+
+function ensureDir(dir) {
+  // 会話の内容に関わる情報なので本人以外は読めないようにする。
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+}
+
+function saveMeta(meta) {
+  ensureDir(sessionDir(meta.id));
+  const file = path.join(sessionDir(meta.id), 'meta.json');
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(meta, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+function loadAllMeta() {
+  if (!fs.existsSync(DATA_DIR)) return [];
+  const metas = [];
+  for (const id of fs.readdirSync(DATA_DIR)) {
+    if (!isValidSessionId(id)) continue;
+    try {
+      metas.push(JSON.parse(fs.readFileSync(path.join(sessionDir(id), 'meta.json'), 'utf8')));
+    } catch (e) {
+      // 壊れた meta は一覧に出さない。手で直せるようファイルは残す。
+    }
+  }
+  return metas;
+}
+
+function compactUiEvent(event) {
+  if (event.type === 'result') {
+    return { type: 'result', subtype: event.subtype, duration_ms: event.duration_ms, total_cost_usd: event.total_cost_usd };
+  }
+  return event;
+}
+
+function appendUiEvent(id, event) {
+  if (!UI_EVENT_TYPES.has(event.type)) return;
+  ensureDir(sessionDir(id));
+  const line = JSON.stringify({ ...compactUiEvent(event), ts: new Date().toISOString() });
+  fs.appendFileSync(path.join(sessionDir(id), 'ui-events.jsonl'), line + '\n', { mode: 0o600 });
+}
+
+function readJsonLines(file) {
+  const events = [];
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    if (line.trim() === '') continue;
+    try {
+      events.push(JSON.parse(line));
+    } catch (e) {
+      // 書き込み途中の行などは飛ばす。
+    }
+  }
+  return events;
+}
+
+function readUiEvents(id) {
+  const file = path.join(sessionDir(id), 'ui-events.jsonl');
+  return fs.existsSync(file) ? readJsonLines(file) : [];
+}
+
+// Claude Code の保存場所のフォルダ名は、作業フォルダのパスの英数字以外を '-' にしたもの（手元 124 件中 122 件で一致を確認。
+// 残り 2 件はフォルダの移動・改名）。日本語などは全部 '-' になるため、別のフォルダが同じ名前になることがある。
+const encodeProjectDir = (cwd) => cwd.replace(/[^a-zA-Z0-9]/g, '-');
+
+function findTranscript(id, cwd) {
+  if (cwd) {
+    const expected = path.join(CLAUDE_PROJECTS_DIR, encodeProjectDir(cwd), `${id}.jsonl`);
+    if (fs.existsSync(expected)) return expected;
+  }
+  if (!fs.existsSync(CLAUDE_PROJECTS_DIR)) return null;
+  for (const dir of fs.readdirSync(CLAUDE_PROJECTS_DIR)) {
+    const file = path.join(CLAUDE_PROJECTS_DIR, dir, `${id}.jsonl`);
+    if (fs.existsSync(file)) return file;
+  }
+  return null;
+}
+
+const isDirectory = (dir) => {
+  try {
+    return fs.statSync(dir).isDirectory();
+  } catch (e) {
+    return false;
+  }
+};
+
+// ターミナルの会話を ID で追加するときに、元の作業フォルダを割り出す。
+// 記録に残る cwd のうち、保存場所のフォルダ名と一致し、今も存在するものを候補にする。
+function detectFolderCandidates(id) {
+  const file = findTranscript(id, null);
+  if (!file) return { found: false, candidates: [] };
+  const projectDirName = path.basename(path.dirname(file));
+  const cwds = new Set();
+  for (const record of readJsonLines(file)) {
+    if (typeof record.cwd === 'string') cwds.add(record.cwd);
+  }
+  const candidates = [...cwds].filter((cwd) => encodeProjectDir(cwd) === projectDirName && isDirectory(cwd));
+  // 一覧の題名には、Web UI の会話と同じく最初の発言を使う。読めなくても追加はできる。
+  let title = '';
+  try {
+    const first = transcriptToEvents(file).find((ev) => ev.type === 'webui_user');
+    if (first) title = first.text.trim().split('\n')[0].slice(0, 80);
+  } catch (e) {
+    title = '';
+  }
+  return { found: true, candidates, title };
+}
+
+// <task-notification> や <command-name>、[Request interrupted by user] などは Claude Code が差し込む行で、
+// 本人の発言ではない。中断は画面側の記録（中断しました）で表す。
+const isInjectedText = (text) => {
+  const t = text.trimStart();
+  return t.startsWith('<') || t.startsWith('[Request interrupted');
+};
+
+// Claude Code 内部ファイルの行を、画面が受け取る stream-json と同じ形のイベントに変換する。
+// やり取りの行の message.content は stream-json と同じ形であることを実機で確認済み。
+function transcriptToEvents(file) {
+  const events = [];
+  for (const record of readJsonLines(file)) {
+    if (record.isSidechain || record.isMeta) continue;
+    if (!record.message || (record.type !== 'user' && record.type !== 'assistant')) continue;
+    const content = record.message.content;
+    const ts = record.timestamp || '';
+    if (record.type === 'assistant') {
+      if (Array.isArray(content)) events.push({ type: 'assistant', message: { content }, ts });
+      continue;
+    }
+    if (typeof content === 'string') {
+      if (!isInjectedText(content)) events.push({ type: 'webui_user', text: content, ts });
+    } else if (Array.isArray(content)) {
+      const texts = content.filter((b) => b.type === 'text' && !isInjectedText(b.text)).map((b) => b.text);
+      if (texts.length) events.push({ type: 'webui_user', text: texts.join('\n'), ts });
+      const results = content.filter((b) => b.type === 'tool_result');
+      if (results.length) events.push({ type: 'user', message: { content: results }, ts });
+    }
+  }
+  return events;
+}
+
+// 過去のやり取りを、Claude Code の保存ファイル（本文）と画面用の記録（カード・所要時間・中断）から組み立てる。
+function rebuildHistory(meta) {
+  const uiEvents = readUiEvents(meta.id);
+  let transcriptEvents = [];
+  let notice = null;
+  try {
+    const file = findTranscript(meta.id, meta.cwd);
+    if (file) transcriptEvents = transcriptToEvents(file);
+    else if (meta.hasConversation) notice = '過去のやり取りは表示できません（Claude Code の保存ファイルが見つかりません）。続きから話すことはできます。';
+  } catch (e) {
+    notice = `過去のやり取りは表示できません（${e.message}）。続きから話すことはできます。`;
+  }
+
+  // 許可カードは、同じ呼び出し ID の道具の直後に置く。カードの中身は道具の入力から取る。
+  const answers = new Map();
+  const timeline = [];
+  for (const ev of uiEvents) {
+    if (ev.type === 'webui_permission_answered' && ev.tool_use_id) answers.set(ev.tool_use_id, ev.decision);
+    else timeline.push(ev);
+  }
+  timeline.push(...transcriptEvents);
+  timeline.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+
+  const history = [];
+  if (notice) history.push({ type: 'webui_notice', text: notice });
+  for (const ev of timeline) {
+    history.push(ev);
+    if (ev.type !== 'assistant') continue;
+    for (const block of ev.message.content) {
+      if (block.type === 'tool_use' && answers.has(block.id)) {
+        history.push({ type: 'webui_permission', id: block.id, tool_name: block.name, tool_use_id: block.id, input: block.input });
+        history.push({ type: 'webui_permission_answered', id: block.id, decision: answers.get(block.id) });
+      }
+    }
+  }
+  return history;
+}
+
+module.exports = {
+  isValidSessionId,
+  isDirectory,
+  saveMeta,
+  loadAllMeta,
+  appendUiEvent,
+  findTranscript,
+  detectFolderCandidates,
+  rebuildHistory,
+};

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Claude Code Web UI</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="dashboard">
+  <header>
+    <span class="title">Claude Code</span>
+    <span class="meta">会話の一覧</span>
+    <span id="status" class="meta"></span>
+  </header>
+  <main>
+    <section class="panel">
+      <h2>新しい会話</h2>
+      <form id="new-form" class="row-form">
+        <input id="new-cwd" type="text" placeholder="作業フォルダ（絶対パス）" spellcheck="false">
+        <button type="submit">新しい会話</button>
+      </form>
+    </section>
+
+    <section class="panel">
+      <h2>ターミナルの会話を追加</h2>
+      <form id="add-form" class="row-form">
+        <input id="add-id" type="text" placeholder="session_id" spellcheck="false">
+        <button type="submit">追加</button>
+      </form>
+      <div id="add-folder" hidden>
+        <p class="hint" id="add-folder-hint"></p>
+        <div id="add-candidates"></div>
+        <form id="add-folder-form" class="row-form">
+          <input id="add-cwd" type="text" placeholder="作業フォルダ（絶対パス）" spellcheck="false">
+          <button type="submit">このフォルダで追加</button>
+        </form>
+      </div>
+      <p id="add-message" class="hint"></p>
+    </section>
+
+    <section class="panel">
+      <h2>会話</h2>
+      <table class="sessions">
+        <thead>
+          <tr><th>状態</th><th>題名</th><th>作業フォルダ</th><th>最終更新</th></tr>
+        </thead>
+        <tbody id="sessions"></tbody>
+      </table>
+      <p id="empty" class="hint" hidden>会話はまだありません。</p>
+    </section>
+  </main>
+  <script src="/dashboard.js"></script>
+</body>
+</html>

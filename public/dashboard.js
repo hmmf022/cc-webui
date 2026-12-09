@@ -1,0 +1,137 @@
+(() => {
+  // 一覧の題名やフォルダ名は会話由来の文字列なので textContent でだけ入れる。
+  const token = new URLSearchParams(location.search).get('t') || '';
+  const $ = (id) => document.getElementById(id);
+  const tbody = $('sessions');
+
+  const STATUS_LABELS = {
+    permission: '⚠ 許可待ち',
+    responding: '● 応答中',
+    idle: '待機中',
+    stopped: '停止中',
+  };
+
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+
+  const chatUrl = (id) => `/chat?t=${encodeURIComponent(token)}&s=${encodeURIComponent(id)}`;
+
+  // ポップアップブロックを避けるため、クリック直後に同期で空タブを開いてから URL を入れる。
+  const openChat = (id, preopened) => {
+    const tab = preopened || window.open('', '_blank');
+    if (tab) {
+      tab.opener = null;
+      tab.location.href = chatUrl(id);
+    } else {
+      location.href = chatUrl(id);
+    }
+  };
+
+  const formatTime = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  const render = (sessions) => {
+    tbody.replaceChildren();
+    $('empty').hidden = sessions.length > 0;
+    for (const s of sessions) {
+      const tr = el('tr', `status-${s.status}`);
+      tr.appendChild(el('td', 'state', STATUS_LABELS[s.status] || s.status));
+      const titleCell = el('td', 'session-title');
+      const link = el('a', '', s.title || `（発言なし）${s.id.slice(0, 8)}`);
+      link.href = chatUrl(s.id);
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      titleCell.appendChild(link);
+      if (s.origin === 'added') titleCell.appendChild(el('span', 'badge', 'ターミナル'));
+      tr.appendChild(titleCell);
+      tr.appendChild(el('td', 'cwd', s.cwd));
+      tr.appendChild(el('td', 'time', formatTime(s.updatedAt)));
+      tbody.appendChild(tr);
+    }
+  };
+
+  const post = async (url, body) => {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-WebUI-Token': token },
+      body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error(text || `${res.status}`);
+    return JSON.parse(text);
+  };
+
+  const events = new EventSource(`/dashboard-events?t=${encodeURIComponent(token)}`);
+  events.onmessage = (message) => {
+    const ev = JSON.parse(message.data);
+    if (ev.type === 'config' && !$('new-cwd').value) $('new-cwd').value = ev.defaultDir;
+    if (ev.type === 'sessions') render(ev.sessions);
+    $('status').textContent = '';
+  };
+  events.onerror = () => {
+    $('status').textContent = 'サーバとの接続が切れました（再接続中）';
+  };
+
+  $('new-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const tab = window.open('', '_blank');
+    try {
+      const { id } = await post('/api/sessions', { cwd: $('new-cwd').value });
+      openChat(id, tab);
+    } catch (err) {
+      if (tab) tab.close();
+      $('status').textContent = `作成できませんでした: ${err.message}`;
+    }
+  });
+
+  let pendingAddId = '';
+  const showFolderPicker = (id, candidates) => {
+    pendingAddId = id;
+    $('add-folder').hidden = false;
+    $('add-folder-hint').textContent = candidates.length
+      ? '元の作業フォルダの候補が複数あります。どれかを選ぶか、フォルダを入力してください。'
+      : '元の作業フォルダを特定できませんでした（移動・改名・削除された可能性があります）。フォルダを入力してください。';
+    const box = $('add-candidates');
+    box.replaceChildren();
+    for (const cwd of candidates) {
+      const b = el('button', 'candidate', cwd);
+      b.type = 'button';
+      b.addEventListener('click', () => addSession(id, cwd));
+      box.appendChild(b);
+    }
+  };
+
+  const addSession = async (id, cwd) => {
+    $('add-message').textContent = '';
+    try {
+      const result = await post('/api/sessions/add', cwd ? { id, cwd } : { id });
+      if (result.needsFolder) {
+        showFolderPicker(id, result.candidates);
+        return;
+      }
+      $('add-folder').hidden = true;
+      $('add-id').value = '';
+      $('add-message').textContent = '一覧に追加しました。';
+    } catch (err) {
+      $('add-message').textContent = `追加できませんでした: ${err.message}`;
+    }
+  };
+
+  $('add-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    $('add-folder').hidden = true;
+    addSession($('add-id').value.trim(), null);
+  });
+  $('add-folder-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    addSession(pendingAddId, $('add-cwd').value.trim());
+  });
+})();

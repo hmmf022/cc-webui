@@ -7,6 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const readline = require('readline');
 const { spawn } = require('child_process');
+const store = require('./store');
 
 const PORT = Number(process.env.PORT || 8787);
 const DEFAULT_DIR = path.resolve(process.argv[2] || process.cwd());
@@ -22,19 +23,15 @@ const ALLOWED_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
 const ALLOWED_ORIGINS = new Set([...ALLOWED_HOSTS].map((h) => `http://${h}`));
 
 const STATIC_FILES = {
+  '/': ['dashboard.html', 'text/html; charset=utf-8'],
+  '/dashboard.js': ['dashboard.js', 'text/javascript; charset=utf-8'],
   '/chat': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/markdown.js': ['markdown.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
 };
 
-const isDirectory = (dir) => {
-  try {
-    return fs.statSync(dir).isDirectory();
-  } catch (e) {
-    return false;
-  }
-};
+const { isDirectory } = store;
 
 if (!isDirectory(DEFAULT_DIR)) {
   console.error(`作業フォルダが存在しません: ${DEFAULT_DIR}`);
@@ -45,31 +42,77 @@ if (!isDirectory(DEFAULT_DIR)) {
 // 止めた会話は --resume で起こし直す（どちらも ID は変わらないことを実機で確認済み）。
 const sessions = new Map();
 
-function createSession(id, cwd) {
+// meta は一覧に出す情報（作業フォルダ・題名・時刻）。hasConversation は Claude Code の会話ファイルが
+// できているか（最初のターンまでは作られず --resume できない）。
+function registerSession(meta, history) {
   const session = {
-    id,
-    cwd,
+    id: meta.id,
+    cwd: meta.cwd,
+    meta,
     proc: null,
-    // 会話ファイルは最初のターンが始まるまで作られない。それまでは --resume できない。
-    hasConversation: false,
     turnActive: false,
     stopping: false,
-    // ブラウザ再読み込み時に会話を復元できるよう、claude の出力をすべて保持して再送する。
-    history: [],
+    // ブラウザ再読み込み時に会話を復元できるよう、表示したイベントを保持して再送する。
+    // 保存済みの会話は、最初に開かれたときに Claude Code の保存ファイルから組み立てる。
+    history,
     clients: new Set(),
-    // 回答待ちの許可問い合わせ。id → { resolve, input }。
+    // 回答待ちの許可問い合わせ。id → { resolve, input, toolUseId }。
     pendingPermissions: new Map(),
     lastActivity: Date.now(),
   };
-  sessions.set(id, session);
+  sessions.set(meta.id, session);
   return session;
 }
 
+function createNewSession(cwd) {
+  const now = new Date().toISOString();
+  const meta = { id: crypto.randomUUID(), cwd, title: '', origin: 'webui', hasConversation: false, createdAt: now, updatedAt: now };
+  store.saveMeta(meta);
+  return registerSession(meta, []);
+}
+
+function touchMeta(session, changes) {
+  Object.assign(session.meta, changes, { updatedAt: new Date().toISOString() });
+  store.saveMeta(session.meta);
+}
+
+function ensureHistory(session) {
+  if (session.history === null) session.history = store.rebuildHistory(session.meta);
+  return session.history;
+}
+
 function broadcast(session, event) {
-  session.history.push(event);
+  ensureHistory(session).push(event);
   session.lastActivity = Date.now();
+  store.appendUiEvent(session.id, event);
   const data = `data: ${JSON.stringify(event)}\n\n`;
   for (const res of session.clients) res.write(data);
+}
+
+function statusOf(session) {
+  if (session.pendingPermissions.size > 0) return 'permission';
+  if (session.turnActive) return 'responding';
+  if (isRunning(session)) return 'idle';
+  return 'stopped';
+}
+
+const summaryOf = (session) => ({
+  id: session.id,
+  cwd: session.cwd,
+  title: session.meta.title,
+  origin: session.meta.origin,
+  status: statusOf(session),
+  createdAt: session.meta.createdAt,
+  updatedAt: session.meta.updatedAt,
+});
+
+const listSessions = () => [...sessions.values()].map(summaryOf).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+
+// ダッシュボードには一覧を丸ごと送り直す。会話数は多くても数百件で、差分管理より単純さを取る。
+const dashboardClients = new Set();
+function notifyDashboard() {
+  const data = `data: ${JSON.stringify({ type: 'sessions', sessions: listSessions() })}\n\n`;
+  for (const res of dashboardClients) res.write(data);
 }
 
 const isRunning = (session) => session.proc !== null && session.proc.exitCode === null && session.proc.signalCode === null;
@@ -84,7 +127,7 @@ function startProcess(session) {
       '--input-format', 'stream-json',
       '--output-format', 'stream-json',
       '--verbose',
-      ...(session.hasConversation ? ['--resume', session.id] : ['--session-id', session.id]),
+      ...(session.meta.hasConversation ? ['--resume', session.id] : ['--session-id', session.id]),
       '--permission-mode', 'auto',
       '--mcp-config', JSON.stringify({
         mcpServers: {
@@ -106,6 +149,7 @@ function startProcess(session) {
   session.proc = proc;
   session.stopping = false;
   session.turnActive = false;
+  notifyDashboard();
 
   readline.createInterface({ input: proc.stdout }).on('line', (line) => {
     try {
@@ -114,10 +158,14 @@ function startProcess(session) {
       // 発言なしにターンが始まるため、送信の有無ではなく出力で判定する。
       if (event.type === 'system' && event.subtype === 'init') {
         session.turnActive = true;
-        session.hasConversation = true;
+        if (!session.meta.hasConversation) touchMeta(session, { hasConversation: true });
       }
-      if (event.type === 'result') session.turnActive = false;
+      if (event.type === 'result') {
+        session.turnActive = false;
+        touchMeta(session, {});
+      }
       broadcast(session, event);
+      if (event.type === 'result' || (event.type === 'system' && event.subtype === 'init')) notifyDashboard();
     } catch (e) {
       broadcast(session, { type: 'webui_raw', text: line });
     }
@@ -128,16 +176,18 @@ function startProcess(session) {
   proc.on('exit', (code, signal) => {
     session.turnActive = false;
     cancelPendingPermissions(session, '会話のプロセスが終了しました。');
-    broadcast(session, { type: 'webui_exit', code, signal, intentional: session.stopping });
+    broadcast(session, { type: 'webui_exit', code, signal, intentional: session.stopping !== false, reason: session.stopping || undefined });
+    notifyDashboard();
   });
   proc.on('error', (err) => {
     broadcast(session, { type: 'webui_exit', code: null, signal: null, error: err.message });
   });
 }
 
-function stopProcess(session) {
+// reason は画面に出す停止理由（'idle' = 使われていない、'shutdown' = サーバ停止）。
+function stopProcess(session, reason) {
   if (!isRunning(session)) return Promise.resolve();
-  session.stopping = true;
+  session.stopping = reason;
   // 待っている間に発言で起こし直されると session.proc が差し替わるため、止める対象を固定する。
   const proc = session.proc;
   return new Promise((resolve) => {
@@ -155,7 +205,13 @@ function answerPermission(session, id, decision, label) {
   if (!pending) return false;
   session.pendingPermissions.delete(id);
   pending.resolve(decision);
-  broadcast(session, { type: 'webui_permission_answered', id, decision: label || (decision ? decision.behavior : 'cancelled') });
+  broadcast(session, {
+    type: 'webui_permission_answered',
+    id,
+    tool_use_id: pending.toolUseId,
+    decision: label || (decision ? decision.behavior : 'cancelled'),
+  });
+  notifyDashboard();
   return true;
 }
 
@@ -171,7 +227,7 @@ setInterval(() => {
   for (const session of sessions.values()) {
     if (isRunning(session) && !session.turnActive && session.pendingPermissions.size === 0
       && session.clients.size === 0 && now - session.lastActivity > IDLE_STOP_MS) {
-      stopProcess(session);
+      stopProcess(session, 'idle');
     }
   }
 }, Math.min(60 * 1000, IDLE_STOP_MS)).unref();
@@ -253,15 +309,72 @@ const server = http.createServer(async (req, res) => {
     return res.end();
   }
 
-  // ダッシュボードができるまでの仮の入口。既定のフォルダで新しい会話を作り、そのチャット画面へ移す。
-  // 会話を作る副作用があるため合言葉を確認する。
-  if (req.method === 'GET' && url.pathname === '/') {
-    const t = url.searchParams.get('t');
-    if (!tokenMatches(t)) return deny(res, 403, 'bad token');
-    const session = createSession(crypto.randomUUID(), DEFAULT_DIR);
+  if (req.method === 'GET' && url.pathname === '/dashboard-events') {
+    if (!tokenMatches(url.searchParams.get('t'))) return deny(res, 403, 'bad token');
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store',
+      Connection: 'keep-alive',
+    });
+    res.write(`data: ${JSON.stringify({ type: 'config', defaultDir: DEFAULT_DIR })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'sessions', sessions: listSessions() })}\n\n`);
+    dashboardClients.add(res);
+    req.on('close', () => dashboardClients.delete(res));
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/sessions') {
+    if (!checkBrowserPost(req, res)) return;
+    let body;
+    try {
+      body = await readJsonBody(req, 64 * 1024);
+    } catch (e) {
+      return deny(res, 400, 'bad body');
+    }
+    const cwd = typeof body.cwd === 'string' && body.cwd.trim() !== '' ? path.resolve(body.cwd.trim()) : DEFAULT_DIR;
+    if (!path.isAbsolute(body.cwd ? body.cwd.trim() : DEFAULT_DIR)) return deny(res, 400, '作業フォルダは絶対パスで指定してください');
+    if (!isDirectory(cwd)) return deny(res, 400, `フォルダが存在しません: ${cwd}`);
+    const session = createNewSession(cwd);
     startProcess(session);
-    res.writeHead(302, { Location: `/chat?t=${encodeURIComponent(t)}&s=${session.id}` });
-    return res.end();
+    notifyDashboard();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ id: session.id }));
+  }
+
+  // ターミナルで始めた会話を ID で一覧に加える。元の作業フォルダで再開しないと、Claude が別の場所の
+  // ファイルを操作してしまうため、フォルダを割り出し、決まらなければ利用者に選んでもらう。
+  if (req.method === 'POST' && url.pathname === '/api/sessions/add') {
+    if (!checkBrowserPost(req, res)) return;
+    let body;
+    try {
+      body = await readJsonBody(req, 64 * 1024);
+    } catch (e) {
+      return deny(res, 400, 'bad body');
+    }
+    const id = typeof body.id === 'string' ? body.id.trim().toLowerCase() : '';
+    if (!store.isValidSessionId(id)) return deny(res, 400, 'session_id の形式が正しくありません');
+    const json = (obj) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(obj));
+    };
+    if (sessions.has(id)) return json({ id });
+
+    const detected = store.detectFolderCandidates(id);
+    if (!detected.found) return deny(res, 404, 'この session_id の会話が見つかりません');
+    let cwd = typeof body.cwd === 'string' && body.cwd.trim() !== '' ? body.cwd.trim() : null;
+    if (cwd === null) {
+      if (detected.candidates.length !== 1) return json({ needsFolder: true, candidates: detected.candidates });
+      cwd = detected.candidates[0];
+    }
+    if (!path.isAbsolute(cwd)) return deny(res, 400, '作業フォルダは絶対パスで指定してください');
+    if (!isDirectory(cwd)) return deny(res, 400, `フォルダが存在しません: ${cwd}`);
+
+    const now = new Date().toISOString();
+    const meta = { id, cwd: path.resolve(cwd), title: detected.title, origin: 'added', hasConversation: true, createdAt: now, updatedAt: now };
+    store.saveMeta(meta);
+    registerSession(meta, null);
+    notifyDashboard();
+    return json({ id });
   }
 
   // EventSource はヘッダを付けられないため /events だけクエリで合言葉を受け取る。
@@ -274,8 +387,10 @@ const server = http.createServer(async (req, res) => {
       'Cache-Control': 'no-store',
       Connection: 'keep-alive',
     });
-    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, running: isRunning(session) })}\n\n`);
-    for (const event of session.history) res.write(`data: ${JSON.stringify(event)}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session) })}\n\n`);
+    for (const event of ensureHistory(session)) res.write(`data: ${JSON.stringify(event)}\n\n`);
+    // ターミナルの会話などはターンの終わり（result）が記録に残らず、再送だけでは応答中のまま見えるため、今の状態を送る。
+    res.write(`data: ${JSON.stringify({ type: 'webui_state', responding: session.turnActive, running: isRunning(session) })}\n\n`);
     session.clients.add(res);
     session.lastActivity = Date.now();
     req.on('close', () => {
@@ -299,8 +414,12 @@ const server = http.createServer(async (req, res) => {
     const text = typeof body.text === 'string' ? body.text : '';
     if (text.trim() === '') return deny(res, 400, 'empty');
 
-    // 止めた会話・異常終了した会話は、発言したときに起こし直す。
+    // 止めた会話・異常終了した会話・保存から読み込んだ会話は、発言したときに起こす。
     if (!isRunning(session)) startProcess(session);
+    if (!session.meta.title) {
+      touchMeta(session, { title: text.trim().split('\n')[0].slice(0, 80) });
+      notifyDashboard();
+    }
     const message = { type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } };
     // claude の stdout には自分の発言が出てこないため、画面表示用に自分で流す。
     broadcast(session, { type: 'webui_user', text });
@@ -366,8 +485,9 @@ const server = http.createServer(async (req, res) => {
     }
     const id = crypto.randomUUID();
     const input = body.input && typeof body.input === 'object' ? body.input : {};
-    const decided = new Promise((resolve) => session.pendingPermissions.set(id, { resolve, input }));
+    const decided = new Promise((resolve) => session.pendingPermissions.set(id, { resolve, input, toolUseId: body.tool_use_id }));
     broadcast(session, { type: 'webui_permission', id, tool_name: body.tool_name, tool_use_id: body.tool_use_id, input });
+    notifyDashboard();
     // claude 側が中断・終了して問い合わせが消えたら、カードを閉じる。
     res.on('close', () => answerPermission(session, id, null));
 
@@ -385,6 +505,11 @@ server.on('error', (err) => {
   process.exit(1);
 });
 
+// 保存済みの会話を一覧に戻す。claude は起動せず、発言されたときに --resume で起こす。
+for (const meta of store.loadAllMeta()) {
+  if (store.isValidSessionId(meta.id) && typeof meta.cwd === 'string') registerSession(meta, null);
+}
+
 server.listen(PORT, HOST, () => {
   console.log(`既定の作業フォルダ: ${DEFAULT_DIR}`);
   console.log(`開く URL:          http://localhost:${PORT}/?t=${TOKEN}`);
@@ -396,10 +521,11 @@ async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   server.close();
+  for (const res of dashboardClients) res.end();
   for (const session of sessions.values()) {
     for (const res of session.clients) res.end();
   }
-  await Promise.all([...sessions.values()].map(stopProcess));
+  await Promise.all([...sessions.values()].map((session) => stopProcess(session, 'shutdown')));
   process.exit(0);
 }
 process.on('SIGINT', shutdown);
