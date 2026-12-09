@@ -4,7 +4,7 @@
 
 A local-only chat interface for using [Claude Code](https://claude.com/claude-code) from your browser. It simply launches the `claude` command on your own machine and relays its input and output; authentication is Claude Code's own login. No external packages are used — only the Node.js standard library and browser APIs.
 
-The UI text is in Japanese.
+The UI is shown in English or Japanese, following your browser's language setting.
 
 ## Features
 
@@ -15,10 +15,11 @@ The UI text is in Japanese.
 - **Add terminal conversations**: Enter a `session_id` to add a conversation started in the terminal and continue it. The original working folder is detected automatically; if it cannot be determined, candidates are offered
 - **Resume**: After a server restart, past exchanges (including permission cards, durations and interruption markers) are shown and you can continue from where you left off
 - **Embedded HTML reports**: `.html` files written by Claude are displayed inside the conversation. You can also open one by clicking an `xxx.html` path in a reply
-- **Diff (PR-style)**: The 差分 button in a conversation's header shows the git changes in its working folder like GitHub's pull request page — from the branch point to uncommitted work, in Split or Unified view, with a Commits tab to step through one commit at a time. It refreshes automatically when a response ends
-- **Comments on the diff**: Click a line number (Shift-click for a range) to comment on it. Collect comments and send them together (まとめて送る), or send one right away (すぐ送る). They are sent to Claude as a message with the file, lines and code attached; if Claude is responding, they are sent when it finishes
+- **Diff (PR-style)**: The Diff button in a conversation's header shows the git changes in its working folder like GitHub's pull request page — from the branch point to uncommitted work, in Split or Unified view, with a Commits tab to step through one commit at a time. It refreshes automatically when a response ends
+- **Comments on the diff**: Click a line number (Shift-click for a range) to comment on it. Collect comments and send them together (Send all), or send one right away (Send now). They are sent to Claude as a message with the file, lines and code attached; if Claude is responding, they are sent when it finishes
 - **Usage limits**: The header of the conversation and the dashboard shows how much of the 5-hour and weekly limits is used and when each resets, turning yellow when the limit is near and red when it is reached. The value is updated with each reply; after a restart, the last value is shown with the time it was received
 - **Light / dark**: Follows the OS setting and can be toggled with the button at the top right
+- **English / Japanese**: Japanese if it is the first language in your browser settings, otherwise English. Text the UI sends to Claude (diff comments, the reason for a denial) uses the same language
 
 ## Requirements
 
