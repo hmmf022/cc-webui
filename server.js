@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const readline = require('readline');
 const { spawn } = require('child_process');
 const store = require('./store');
+const gitDiff = require('./git-diff');
 
 const PORT = Number(process.env.PORT || 8787);
 const DEFAULT_DIR = path.resolve(process.argv[2] || process.cwd());
@@ -402,6 +403,23 @@ const server = http.createServer(async (req, res) => {
       session.lastActivity = Date.now();
     });
     return;
+  }
+
+  // 差分の読み取り。カスタムヘッダの合言葉が要るため、他サイトのページからは（CORS の事前確認で）呼べない。
+  if (req.method === 'GET' && (url.pathname === '/api/diff' || url.pathname === '/api/diff/summary')) {
+    if (!tokenMatches(req.headers['x-webui-token'])) return deny(res, 403, 'bad token');
+    const session = findSession(url, res);
+    if (!session) return;
+    const base = url.searchParams.get('base') || '';
+    try {
+      const body = url.pathname === '/api/diff/summary'
+        ? await gitDiff.summary(session.cwd, base)
+        : await gitDiff.diff(session.cwd, base, url.searchParams.get('untracked') === '1');
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify(body));
+    } catch (e) {
+      return deny(res, e.code === 'BAD_BASE' ? 400 : e.code === 'TOO_LARGE' ? 413 : 500, e.message);
+    }
   }
 
   if (req.method === 'POST' && url.pathname === '/send') {
