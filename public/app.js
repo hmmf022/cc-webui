@@ -1,4 +1,6 @@
 (() => {
+  const { t } = window.I18N;
+  window.I18N.apply();
   // claude の出力はすべて textContent で入れる。innerHTML を使うと出力中の HTML が実行されるため。
   const params = new URLSearchParams(location.search);
   const token = params.get('t') || '';
@@ -45,15 +47,15 @@
     const relative = toRelative(filePath);
     if (relative === null) {
       card.appendChild(head);
-      card.appendChild(el('div', 'error-line', '作業フォルダの外のファイルは表示できません。'));
+      card.appendChild(el('div', 'error-line', t('report.outside')));
       return card;
     }
     const url = fileUrl(relative);
-    const open = el('a', 'report-open', '新しいタブで開く');
+    const open = el('a', 'report-open', t('report.openTab'));
     open.href = url;
     open.target = '_blank';
     open.rel = 'noopener noreferrer';
-    const close = el('button', 'report-close', '閉じる');
+    const close = el('button', 'report-close', t('report.close'));
     close.type = 'button';
     close.addEventListener('click', () => card.remove());
     head.appendChild(open);
@@ -76,7 +78,7 @@
       const text = code.textContent.trim();
       if (!HTML_PATH.test(text)) continue;
       code.classList.add('html-link');
-      code.title = 'クリックで報告を表示';
+      code.title = t('report.clickToShow');
       code.addEventListener('click', () => {
         const card = reportCard(text);
         entryNode.after(card);
@@ -114,14 +116,14 @@
 
   const updateStatus = () => {
     sendButton.disabled = false;
-    sendButton.textContent = busy ? '停止' : '送信';
+    sendButton.textContent = busy ? t('chat.stop') : t('chat.send');
     sendButton.classList.toggle('stop', busy);
-    if (permissionCards.size > 0) statusEl.textContent = '許可待ち';
-    else if (busy) statusEl.textContent = '応答中…';
-    else statusEl.textContent = stopped ? '停止中（次の発言で再開）' : '';
+    if (permissionCards.size > 0) statusEl.textContent = t('chat.statusPermission');
+    else if (busy) statusEl.textContent = t('chat.statusResponding');
+    else statusEl.textContent = stopped ? t('chat.statusStopped') : '';
     // 別のタブで作業していても、タブの題名で許可待ち・応答中に気づけるようにする。
-    const prefix = permissionCards.size > 0 ? '⚠ 許可待ち｜' : busy ? '● 応答中｜' : '';
-    document.title = `${prefix}${sessionTitle || '新しい会話'} - Claude Code`;
+    const prefix = permissionCards.size > 0 ? t('chat.titlePermission') : busy ? t('chat.titleResponding') : '';
+    document.title = `${prefix}${sessionTitle || t('chat.newTitle')} - Claude Code`;
   };
 
   const setBusy = (value) => {
@@ -139,7 +141,7 @@
     });
     if (!res.ok) {
       if (card) card.querySelectorAll('button').forEach((b) => { b.disabled = false; });
-      append(el('div', 'entry error-line', `回答の送信に失敗しました: ${res.status} ${await res.text()}`));
+      append(el('div', 'entry error-line', t('chat.answerFailed', { detail: `${res.status} ${await res.text()}` })));
     }
   };
 
@@ -171,11 +173,13 @@
       setBusy(ev.responding);
     },
     webui_notice(ev) {
-      append(el('div', 'entry error-line', ev.text));
+      // 文言はサーバではなく画面の言語で出すため、種類（key）で受け取る。
+      const text = ev.key === 'noTranscript' ? t('chat.noticeNoTranscript') : t('chat.noticeTranscriptError', { detail: ev.detail });
+      append(el('div', 'entry error-line', text));
     },
     webui_user(ev) {
       if (!sessionTitle) sessionTitle = ev.text.trim().split('\n')[0].slice(0, 80);
-      const wrap = entry('user', 'あなた');
+      const wrap = entry('user', t('chat.you'));
       wrap.appendChild(el('div', 'text', ev.text));
       append(wrap);
       setBusy(true);
@@ -189,17 +193,17 @@
           append(el('div', 'entry system init', `model: ${ev.model} / permission: ${ev.permissionMode}`));
         }
       } else if (ev.subtype === 'permission_denied' && !toolUseIdsAskedByCard.has(ev.tool_use_id)) {
-        append(el('div', 'entry error-line', `⛔ ${ev.tool_name} は止められました: ${ev.decision_reason || ev.message || ''}`));
+        append(el('div', 'entry error-line', t('chat.blocked', { tool: ev.tool_name, reason: ev.decision_reason || ev.message || '' })));
       }
     },
     webui_permission(ev) {
       if (ev.tool_use_id) toolUseIdsAskedByCard.add(ev.tool_use_id);
-      const card = entry('permission', '許可の確認');
+      const card = entry('permission', t('perm.title'));
       card.appendChild(el('div', 'permission-title', summarizeInput(ev.tool_name, ev.input)));
       card.appendChild(el('pre', '', JSON.stringify(ev.input, null, 2)));
       const actions = el('div', 'permission-actions');
-      const allow = el('button', 'allow', '許可');
-      const reject = el('button', 'reject', '拒否');
+      const allow = el('button', 'allow', t('perm.allow'));
+      const reject = el('button', 'reject', t('perm.deny'));
       allow.type = 'button';
       reject.type = 'button';
       allow.addEventListener('click', () => answerPermission(ev.id, true));
@@ -215,7 +219,7 @@
       const card = permissionCards.get(ev.id);
       if (!card) return;
       permissionCards.delete(ev.id);
-      const labels = { allow: '許可しました', deny: '拒否しました', cancelled: '取り消されました（中断）' };
+      const labels = { allow: t('perm.allowed'), deny: t('perm.denied'), cancelled: t('perm.cancelled') };
       const actions = card.querySelector('.permission-actions');
       actions.replaceChildren(el('span', `permission-result ${ev.decision}`, labels[ev.decision] || ev.decision));
       card.classList.add('answered');
@@ -246,7 +250,7 @@
       for (const block of content) {
         if (block.type !== 'tool_result') continue;
         const name = toolNames.get(block.tool_use_id) || 'tool';
-        const label = block.is_error ? `✖ ${name} の結果（エラー）` : `✔ ${name} の結果`;
+        const label = block.is_error ? t('tool.resultError', { name }) : t('tool.result', { name });
         const wrap = entry('tool');
         wrap.appendChild(collapsible(label, toolResultText(block.content), block.is_error));
         append(wrap);
@@ -260,7 +264,7 @@
     result(ev) {
       const seconds = ev.duration_ms ? (ev.duration_ms / 1000).toFixed(1) : '-';
       const cost = typeof ev.total_cost_usd === 'number' ? ` / $${ev.total_cost_usd.toFixed(4)}` : '';
-      const label = interruptRequested && ev.subtype === 'error_during_execution' ? '中断しました' : ev.subtype;
+      const label = interruptRequested && ev.subtype === 'error_during_execution' ? t('chat.interrupted') : ev.subtype;
       append(el('div', 'entry system', `— ${label} / ${seconds}s${cost}`));
       interruptRequested = false;
       setBusy(false);
@@ -277,11 +281,10 @@
     webui_exit(ev) {
       stopped = true;
       if (ev.intentional) {
-        const why = ev.reason === 'shutdown' ? 'サーバを止めたため' : 'しばらく使われていないため';
-        append(el('div', 'entry system', `— ${why} claude を止めました。次の発言で再開します。`));
+        append(el('div', 'entry system', ev.reason === 'shutdown' ? t('chat.stoppedShutdown') : t('chat.stoppedIdle')));
       } else {
         const reason = ev.error || `code=${ev.code} signal=${ev.signal}`;
-        append(el('div', 'entry error-line', `claude が終了しました（${reason}）。次の発言で起こし直します。`));
+        append(el('div', 'entry error-line', t('chat.exited', { reason })));
       }
       setBusy(false);
     },
@@ -295,7 +298,7 @@
     if (handler) handler(ev);
   };
   events.onerror = () => {
-    statusEl.textContent = 'サーバとの接続が切れました（再接続中）';
+    statusEl.textContent = t('conn.lost');
   };
 
   const send = async () => {
@@ -311,7 +314,7 @@
       input.value = '';
     } else {
       setBusy(false);
-      append(el('div', 'entry error-line', `送信に失敗しました: ${res.status} ${await res.text()}`));
+      append(el('div', 'entry error-line', t('chat.sendFailed', { detail: `${res.status} ${await res.text()}` })));
     }
   };
 
@@ -323,7 +326,7 @@
       headers: { 'X-WebUI-Token': token },
     });
     if (!res.ok) {
-      append(el('div', 'entry error-line', `中断に失敗しました: ${res.status} ${await res.text()}`));
+      append(el('div', 'entry error-line', t('chat.interruptFailed', { detail: `${res.status} ${await res.text()}` })));
     }
     updateStatus();
   };

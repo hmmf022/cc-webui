@@ -1,6 +1,7 @@
 // 5 時間枠と週の枠の使用量を上の帯に出す。値はサーバが claude の知らせから受け取ったもの。
 // 時刻が進むとリセットを過ぎることがあるため、受け取ったときだけでなく 1 分ごとに描き直す。
 (() => {
+  const { t } = window.I18N;
   const box = document.getElementById('limits');
   let last = null;
 
@@ -14,9 +15,9 @@
     span.textContent = `${label} `;
     const value = document.createElement('span');
     if (w.resetsAt * 1000 <= Date.now()) {
-      value.textContent = 'リセット済み';
+      value.textContent = t('limits.reset');
     } else {
-      value.textContent = `${Math.round(w.utilization * 100)}%（${when(new Date(w.resetsAt * 1000))} まで）`;
+      value.textContent = t('limits.until', { pct: Math.round(w.utilization * 100), time: when(new Date(w.resetsAt * 1000)) });
       if (w.status === 'rejected') value.className = 'over';
       else if (w.status && w.status !== 'allowed') value.className = 'near';
     }
@@ -28,9 +29,9 @@
     if (!last || !last.limits) return;
     const { fiveHour, sevenDay, receivedAt } = last.limits;
     box.replaceChildren();
-    if (fiveHour) box.appendChild(part('5時間', fiveHour));
-    if (sevenDay) box.appendChild(part('週', sevenDay));
-    if (!last.live) box.appendChild(document.createTextNode(`・${when(new Date(receivedAt))} 時点`));
+    if (fiveHour) box.appendChild(part(t('limits.fiveHour'), fiveHour));
+    if (sevenDay) box.appendChild(part(t('limits.week'), sevenDay));
+    if (!last.live) box.appendChild(document.createTextNode(t('limits.asOf', { time: when(new Date(receivedAt)) })));
     box.hidden = !box.childNodes.length;
   };
 

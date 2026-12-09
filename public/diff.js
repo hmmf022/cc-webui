@@ -1,6 +1,8 @@
 'use strict';
 // PR 画面（Files changed）風の差分ページ。表示はすべて textContent で組み立てる（差分の中身を HTML として解釈させない）。
 (() => {
+  const { t } = window.I18N;
+  window.I18N.apply();
   const params = new URLSearchParams(location.search);
   const token = params.get('t') || '';
   const sessionId = params.get('s') || '';
@@ -13,7 +15,7 @@
 
   // 行数がこれを超えるファイルは、開くまで描画しない（GitHub の「Load diff」と同じ）。
   const LARGE_FILE_LINES = 1500;
-  const STATUS_LABELS = { A: '追加', D: '削除', M: '変更', R: '名前変更', C: 'コピー', T: '種類変更', U: '未マージ' };
+  const statusLabel = (s) => ('ADMRCTU'.includes(s) ? t(`diff.status${s}`) : s);
 
   let view = localStorage.getItem('diffView') === 'unified' ? 'unified' : 'split';
   let base = params.get('base') || '';
@@ -52,7 +54,7 @@
     if (n !== undefined) {
       td.dataset.side = side;
       td.dataset.no = String(n);
-      td.title = 'クリックでコメント（Shift+クリックで範囲）';
+      td.title = t('comment.lineTitle');
     }
     return td;
   };
@@ -181,11 +183,16 @@
 
   const scopeKey = () => (tab === 'files' ? `files:${base}` : `commit:${commitId}`);
   const scopeLabel = () => {
-    if (tab === 'files') return base ? `${base} との分岐点から作業中の変更まで` : '未コミットの変更';
-    if (commitId === 'WORKTREE') return '未コミットの変更';
-    return data && data.commit ? `コミット ${data.commit.short}「${data.commit.subject}」` : `コミット ${commitId.slice(0, 7)}`;
+    if (tab === 'files') return base ? t('diff.scopeRange', { base }) : t('diff.uncommitted');
+    if (commitId === 'WORKTREE') return t('diff.uncommitted');
+    return data && data.commit
+      ? t('diff.scopeCommit', { short: data.commit.short, subject: data.commit.subject })
+      : t('diff.scopeCommitShort', { short: commitId.slice(0, 7) });
   };
-  const rangeLabel = (d) => `${d.start === d.end ? `${d.start}行目` : `${d.start}〜${d.end}行目`}（${d.side === 'new' ? '変更後' : '変更前'}）`;
+  const rangeLabel = (d) => t('diff.range', {
+    lines: d.start === d.end ? t('diff.line', { n: d.start }) : t('diff.lines', { start: d.start, end: d.end }),
+    side: d.side === 'new' ? t('diff.sideNew') : t('diff.sideOld'),
+  });
 
   const snippetOf = (file, side, start, end) => {
     const out = [];
@@ -203,11 +210,11 @@
   const fenceFor = (text) => '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
 
   const composeMessage = (items) => {
-    const parts = ['差分を見てのコメントです。返事はコメントごとに番号を付けてください。'];
+    const parts = [t('comment.intro')];
     items.forEach((d, i) => {
       const code = d.snippet.map((l) => `${String(l.no).padStart(4)} ${l.mark} ${l.s}`).join('\n');
       const fence = fenceFor(code);
-      parts.push(`## ${i + 1}. ${d.path} ${rangeLabel(d)}\n対象: ${d.scopeLabel}\n${fence}\n${code}\n${fence}\n${d.body}`);
+      parts.push(`## ${i + 1}. ${d.path} ${rangeLabel(d)}\n${t('comment.target', { scope: d.scopeLabel })}\n${fence}\n${code}\n${fence}\n${d.body}`);
     });
     return parts.join('\n\n');
   };
@@ -249,7 +256,7 @@
     box.appendChild(el('div', 'comment-target', `${file.path} ${rangeLabel({ side, start, end })}`));
     const textarea = el('textarea');
     textarea.rows = 3;
-    textarea.placeholder = 'コメント・質問（Ctrl+Enter で書き溜める、Esc で閉じる）';
+    textarea.placeholder = t('comment.placeholder');
     box.appendChild(textarea);
     const actions = el('div', 'comment-actions');
     const make = () => ({
@@ -271,9 +278,9 @@
       render();
       flushQueue();
     };
-    const bAdd = el('button', '', '書き溜める');
-    const bSend = el('button', 'plain', 'すぐ送る');
-    const bCancel = el('button', 'plain', 'キャンセル');
+    const bAdd = el('button', '', t('comment.add'));
+    const bSend = el('button', 'plain', t('comment.sendNow'));
+    const bCancel = el('button', 'plain', t('comment.cancel'));
     for (const b of [bAdd, bSend, bCancel]) b.type = 'button';
     bAdd.addEventListener('click', addDraft);
     bSend.addEventListener('click', sendNow);
@@ -318,10 +325,10 @@
       if (!rows.length) continue;
       const { tr, td } = fullRow(table, 'draft-row');
       const box = el('div', `draft-box${d.queued ? ' queued' : ''}`);
-      box.appendChild(el('div', 'comment-target', `${d.queued ? '送信待ち' : '書き溜め'}: ${rangeLabel(d)}`));
+      box.appendChild(el('div', 'comment-target', `${d.queued ? t('comment.queued') : t('comment.draft')}: ${rangeLabel(d)}`));
       box.appendChild(el('div', 'draft-body', d.body));
       if (!d.queued) {
-        const del = el('button', 'plain small', '削除');
+        const del = el('button', 'plain small', t('comment.delete'));
         del.type = 'button';
         del.addEventListener('click', () => {
           drafts = drafts.filter((x) => x.id !== d.id);
@@ -341,8 +348,8 @@
     const pending = drafts.filter((d) => !d.queued);
     bar.hidden = drafts.length === 0;
     $('review-count').textContent = waiting.length
-      ? `${waiting.length} 件を、Claude の応答が終わったら送ります`
-      : `書き溜めたコメント ${pending.length} 件`;
+      ? t('comment.waiting', { n: waiting.length })
+      : t('comment.pending', { n: pending.length });
     $('review-send').hidden = pending.length === 0;
     $('review-clear').hidden = pending.length === 0;
     $('review-cancel').hidden = waiting.length === 0;
@@ -366,12 +373,12 @@
       drafts = drafts.filter((d) => !sent.has(d.id));
       saveDrafts();
       sessionBusy = true;
-      statusEl.textContent = `${items.length} 件のコメントを送りました。返事は会話のタブに出ます。`;
+      statusEl.textContent = t('comment.sent', { n: items.length });
       render();
     } catch (err) {
       for (const d of items) d.queued = false;
       saveDrafts();
-      statusEl.textContent = `送れませんでした: ${err.message}`;
+      statusEl.textContent = t('comment.sendFailed', { detail: err.message });
       render();
     } finally {
       sending = false;
@@ -401,17 +408,17 @@
   const fileBody = (file) => {
     const body = el('div', 'diff-file-body');
     const notes = [];
-    if (file.modeChange) notes.push(`権限: ${file.modeChange}`);
-    if (file.status === 'R' || file.status === 'C') notes.push(`${file.oldPath} から${STATUS_LABELS[file.status]}（${file.similarity}% 同じ）`);
-    if (file.tooLarge) notes.push('1MB を超えるため表示しません。');
-    else if (file.binary) notes.push('バイナリファイルのため表示しません。');
-    else if (file.hunks.length === 0 && !file.modeChange && file.status !== 'R') notes.push('空のファイルです。');
+    if (file.modeChange) notes.push(t('diff.mode', { mode: file.modeChange }));
+    if (file.status === 'R' || file.status === 'C') notes.push(t('diff.renamedFrom', { from: file.oldPath, how: statusLabel(file.status), pct: file.similarity }));
+    if (file.tooLarge) notes.push(t('diff.tooLarge'));
+    else if (file.binary) notes.push(t('diff.binary'));
+    else if (file.hunks.length === 0 && !file.modeChange && file.status !== 'R') notes.push(t('diff.emptyFile'));
     for (const n of notes) body.appendChild(el('div', 'diff-note', n));
     if (file.hunks.length === 0) return body;
 
     const count = lineCount(file);
     if (count > LARGE_FILE_LINES && !expandedLarge.has(keyOf(file))) {
-      const more = el('button', 'plain load-large', `大きい差分です（${count} 行）。表示する`);
+      const more = el('button', 'plain load-large', t('diff.largeDiff', { n: count }));
       more.type = 'button';
       more.addEventListener('click', () => {
         expandedLarge.add(keyOf(file));
@@ -435,7 +442,7 @@
     const head = el('div', 'diff-file-head');
     const caret = el('button', 'caret', '▾');
     caret.type = 'button';
-    caret.title = '折りたたむ／開く';
+    caret.title = t('diff.toggleFile');
     caret.setAttribute('aria-expanded', String(!collapsed.has(keyOf(file))));
     caret.addEventListener('click', () => {
       const nowCollapsed = section.classList.toggle('collapsed');
@@ -444,7 +451,7 @@
       else collapsed.delete(keyOf(file));
     });
     head.appendChild(caret);
-    head.appendChild(el('span', `badge status-${file.status}`, file.untracked ? '未追跡' : STATUS_LABELS[file.status] || file.status));
+    head.appendChild(el('span', `badge status-${file.status}`, file.untracked ? t('diff.untracked') : statusLabel(file.status)));
     const name = el('span', 'diff-path');
     if (file.oldPath && file.oldPath !== file.path) {
       name.appendChild(el('span', 'old-path', file.oldPath));
@@ -491,7 +498,7 @@
     }
   };
 
-  const formatDate = (iso) => new Date(iso).toLocaleString('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const formatDate = (iso) => new Date(iso).toLocaleString(window.I18N.locale, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 
   const setUrl = () => {
     // 読み直しても同じ画面で開くよう、URL に残す。
@@ -507,7 +514,7 @@
 
   const commitEntries = () => [
     ...commitList.commits,
-    ...(commitList.uncommitted ? [{ id: 'WORKTREE', subject: '未コミットの変更', uncommitted: true }] : []),
+    ...(commitList.uncommitted ? [{ id: 'WORKTREE', subject: t('diff.uncommitted'), uncommitted: true }] : []),
   ];
 
   const setTotals = (files) => {
@@ -518,7 +525,7 @@
     }
     const add = files.reduce((n, f) => n + f.additions, 0);
     const del = files.reduce((n, f) => n + f.deletions, 0);
-    totals.replaceChildren(el('span', '', `${files.length} ファイル `), el('span', 'plus', `+${add}`), el('span', '', ' '), el('span', 'minus', `−${del}`));
+    totals.replaceChildren(el('span', '', t('diff.fileCount', { n: files.length })), el('span', 'plus', `+${add}`), el('span', '', ' '), el('span', 'minus', `−${del}`));
   };
 
   const updateTabs = () => {
@@ -535,10 +542,10 @@
     filesEl.replaceChildren();
     if (before) filesEl.appendChild(before);
     setTotals(files);
-    if (data.untrackedCount !== undefined) $('untracked-label').textContent = `未追跡 ${data.untrackedCount} 件を表示`;
-    if (data.untrackedTruncated) statusEl.textContent = '未追跡が多いため、先頭 300 件だけ表示しています。';
+    if (data.untrackedCount !== undefined) $('untracked-label').textContent = t('diff.untrackedToggle', { n: data.untrackedCount });
+    if (data.untrackedTruncated) statusEl.textContent = t('diff.untrackedTruncated');
     renderTree(files);
-    if (files.length === 0) filesEl.appendChild(el('p', 'diff-empty', '変更はありません。'));
+    if (files.length === 0) filesEl.appendChild(el('p', 'diff-empty', t('diff.noChanges')));
     files.forEach((file, i) => filesEl.appendChild(fileSection(file, i)));
     filesEl.scrollTop = scrollTop;
   };
@@ -564,12 +571,12 @@
     const idx = entries.findIndex((e) => e.id === commit.id);
     const box = el('div', 'commit-head');
     const nav = el('div', 'commit-nav');
-    nav.appendChild(navButton('← コミット一覧', ''));
-    nav.appendChild(navButton('前へ', idx > 0 ? entries[idx - 1].id : null));
-    nav.appendChild(navButton('次へ', idx >= 0 && idx < entries.length - 1 ? entries[idx + 1].id : null));
+    nav.appendChild(navButton(t('diff.commitList'), ''));
+    nav.appendChild(navButton(t('diff.prev'), idx > 0 ? entries[idx - 1].id : null));
+    nav.appendChild(navButton(t('diff.next'), idx >= 0 && idx < entries.length - 1 ? entries[idx + 1].id : null));
     if (idx >= 0) nav.appendChild(el('span', 'meta', `${idx + 1} / ${entries.length}`));
     box.appendChild(nav);
-    box.appendChild(el('h2', 'commit-subject', commit.subject));
+    box.appendChild(el('h2', 'commit-subject', commit.id === 'WORKTREE' ? t('diff.uncommitted') : commit.subject));
     if (commit.body) box.appendChild(el('pre', 'commit-body', commit.body));
     if (commit.short) box.appendChild(el('div', 'meta', `${commit.short} · ${commit.author} · ${formatDate(commit.date)}`));
     return box;
@@ -581,7 +588,7 @@
     setTotals(null);
     const entries = commitEntries();
     if (entries.length === 0) {
-      filesEl.appendChild(el('p', 'diff-empty', '比べる元からのコミットも、未コミットの変更もありません。'));
+      filesEl.appendChild(el('p', 'diff-empty', t('diff.noCommits')));
       return;
     }
     const list = el('ol', 'commit-list');
@@ -595,7 +602,7 @@
         li.appendChild(el('div', 'meta', `${c.short} · ${c.author} · ${formatDate(c.date)}`));
         if (c.body) li.appendChild(el('div', 'commit-body-first', c.body.split('\n')[0]));
       } else {
-        li.appendChild(el('div', 'meta', 'まだコミットしていない、作業ツリーの変更'));
+        li.appendChild(el('div', 'meta', t('diff.worktreeNote')));
       }
       list.appendChild(li);
     }
@@ -617,12 +624,12 @@
   const load = async () => {
     if (loading) return;
     loading = true;
-    statusEl.textContent = '読み込み中…';
+    statusEl.textContent = t('diff.loading');
     try {
       const summary = await api('/api/diff/summary', { base });
       if (!summary.isRepo) {
         treeEl.replaceChildren();
-        filesEl.replaceChildren(el('p', 'diff-empty', 'この作業フォルダは git の管理下にありません。'));
+        filesEl.replaceChildren(el('p', 'diff-empty', t('diff.notRepo')));
         statusEl.textContent = '';
         return;
       }
@@ -635,8 +642,11 @@
       base = summary.base;
       baseInput.value = base;
       $('repo').textContent = summary.root;
-      $('branch').textContent = summary.branch || '（ブランチなし）';
-      $('merge-base').textContent = summary.base ? `分岐点 ${summary.mergeBase}` : '比べる元なし（未コミット分だけ）';
+      $('branch').textContent = summary.branch || t('diff.noBranch');
+      const mergeBaseText = summary.mergeBaseNote === 'noCommits' ? t('diff.mergeBaseNoCommits')
+        : summary.mergeBaseNote === 'unrelated' ? t('diff.mergeBaseUnrelated')
+          : t('diff.mergeBase', { id: summary.mergeBase });
+      $('merge-base').textContent = summary.base ? mergeBaseText : t('diff.noBase');
       commitList = await api('/api/diff/commits', { base });
       // 表示中のコミットが範囲から外れた（比べる元を変えた等）ら一覧に戻す。
       if (commitId && !commitEntries().some((c) => c.id === commitId)) {
@@ -649,7 +659,7 @@
       statusEl.textContent = '';
       render();
     } catch (err) {
-      statusEl.textContent = `読み込めませんでした: ${err.message}`;
+      statusEl.textContent = t('diff.loadFailed', { detail: err.message });
     } finally {
       loading = false;
     }
@@ -681,7 +691,7 @@
   baseInput.addEventListener('change', () => {
     const next = baseInput.value.trim();
     if (!branchSet.has(next)) {
-      statusEl.textContent = `「${next}」というブランチはありません。`;
+      statusEl.textContent = t('diff.noSuchBranch', { name: next });
       baseInput.value = base;
       return;
     }
@@ -698,7 +708,7 @@
     if (ev.type !== 'sessions') return;
     const me = ev.sessions.find((s) => s.id === sessionId);
     if (!me) return;
-    if (!document.title.includes('｜') && me.title) document.title = `差分｜${me.title} - Claude Code`;
+    if (me.title) document.title = t('diff.docTitleWith', { title: me.title });
     const busy = (s) => s === 'responding' || s === 'permission';
     if (busy(lastStatus) && !busy(me.status)) {
       // 書きかけのコメントがあるときは読み直さない（消えるため）。閉じたときに読み直す。

@@ -1,14 +1,16 @@
 (() => {
+  const { t } = window.I18N;
+  window.I18N.apply();
   // 一覧の題名やフォルダ名は会話由来の文字列なので textContent でだけ入れる。
   const token = new URLSearchParams(location.search).get('t') || '';
   const $ = (id) => document.getElementById(id);
   const tbody = $('sessions');
 
   const STATUS_LABELS = {
-    permission: '⚠ 許可待ち',
-    responding: '● 応答中',
-    idle: '待機中',
-    stopped: '停止中',
+    permission: t('dash.statusPermission'),
+    responding: t('dash.statusResponding'),
+    idle: t('dash.statusIdle'),
+    stopped: t('dash.statusStopped'),
   };
 
   const el = (tag, className, text) => {
@@ -45,12 +47,12 @@
       const tr = el('tr', `status-${s.status}`);
       tr.appendChild(el('td', 'state', STATUS_LABELS[s.status] || s.status));
       const titleCell = el('td', 'session-title');
-      const link = el('a', '', s.title || `（発言なし）${s.id.slice(0, 8)}`);
+      const link = el('a', '', s.title || t('dash.noTitle', { id: s.id.slice(0, 8) }));
       link.href = chatUrl(s.id);
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
       titleCell.appendChild(link);
-      if (s.origin === 'added') titleCell.appendChild(el('span', 'badge', 'ターミナル'));
+      if (s.origin === 'added') titleCell.appendChild(el('span', 'badge', t('dash.terminal')));
       tr.appendChild(titleCell);
       tr.appendChild(el('td', 'cwd', s.cwd));
       tr.appendChild(el('td', 'time', formatTime(s.updatedAt)));
@@ -78,7 +80,7 @@
     $('status').textContent = '';
   };
   events.onerror = () => {
-    $('status').textContent = 'サーバとの接続が切れました（再接続中）';
+    $('status').textContent = t('conn.lost');
   };
 
   $('new-form').addEventListener('submit', async (e) => {
@@ -89,7 +91,7 @@
       openChat(id, tab);
     } catch (err) {
       if (tab) tab.close();
-      $('status').textContent = `作成できませんでした: ${err.message}`;
+      $('status').textContent = t('dash.createFailed', { detail: err.message });
     }
   });
 
@@ -98,8 +100,8 @@
     pendingAddId = id;
     $('add-folder').hidden = false;
     $('add-folder-hint').textContent = candidates.length
-      ? '元の作業フォルダの候補が複数あります。どれかを選ぶか、フォルダを入力してください。'
-      : '元の作業フォルダを特定できませんでした（移動・改名・削除された可能性があります）。フォルダを入力してください。';
+      ? t('dash.folderMultiple')
+      : t('dash.folderUnknown');
     const box = $('add-candidates');
     box.replaceChildren();
     for (const cwd of candidates) {
@@ -120,9 +122,9 @@
       }
       $('add-folder').hidden = true;
       $('add-id').value = '';
-      $('add-message').textContent = '一覧に追加しました。';
+      $('add-message').textContent = t('dash.added');
     } catch (err) {
-      $('add-message').textContent = `追加できませんでした: ${err.message}`;
+      $('add-message').textContent = t('dash.addFailed', { detail: err.message });
     }
   };
 

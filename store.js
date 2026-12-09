@@ -186,9 +186,9 @@ function rebuildHistory(meta) {
   try {
     const file = findTranscript(meta.id, meta.cwd);
     if (file) transcriptEvents = transcriptToEvents(file);
-    else if (meta.hasConversation) notice = '過去のやり取りは表示できません（Claude Code の保存ファイルが見つかりません）。続きから話すことはできます。';
+    else if (meta.hasConversation) notice = { key: 'noTranscript' };
   } catch (e) {
-    notice = `過去のやり取りは表示できません（${e.message}）。続きから話すことはできます。`;
+    notice = { key: 'transcriptError', detail: e.message };
   }
 
   // 許可カードは、同じ呼び出し ID の道具の直後に置く。カードの中身は道具の入力から取る。
@@ -202,7 +202,7 @@ function rebuildHistory(meta) {
   timeline.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
 
   const history = [];
-  if (notice) history.push({ type: 'webui_notice', text: notice });
+  if (notice) history.push({ type: 'webui_notice', ...notice });
   for (const ev of timeline) {
     history.push(ev);
     if (ev.type !== 'assistant') continue;

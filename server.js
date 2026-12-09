@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const readline = require('readline');
 const { spawn } = require('child_process');
 const store = require('./store');
+const { msg, langOf, serverLang } = require('./messages');
 const gitDiff = require('./git-diff');
 
 const PORT = Number(process.env.PORT || 8787);
@@ -35,6 +36,7 @@ const STATIC_FILES = {
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/theme.js': ['theme.js', 'text/javascript; charset=utf-8'],
   '/limits.js': ['limits.js', 'text/javascript; charset=utf-8'],
+  '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/diff': ['diff.html', 'text/html; charset=utf-8'],
   '/diff.js': ['diff.js', 'text/javascript; charset=utf-8'],
 };
@@ -42,7 +44,7 @@ const STATIC_FILES = {
 const { isDirectory } = store;
 
 if (!isDirectory(DEFAULT_DIR)) {
-  console.error(`作業フォルダが存在しません: ${DEFAULT_DIR}`);
+  console.error(msg(serverLang(), 'log.noDefaultDir', { dir: DEFAULT_DIR }));
   process.exit(1);
 }
 
@@ -205,7 +207,7 @@ function startProcess(session) {
   });
   proc.on('exit', (code, signal) => {
     session.turnActive = false;
-    cancelPendingPermissions(session, '会話のプロセスが終了しました。');
+    cancelPendingPermissions(session, msg(claudeLang(session), 'claude.processEnded'));
     broadcast(session, { type: 'webui_exit', code, signal, intentional: session.stopping !== false, reason: session.stopping || undefined });
     notifyDashboard();
   });
@@ -244,6 +246,9 @@ function answerPermission(session, id, decision, label) {
   notifyDashboard();
   return true;
 }
+
+// Claude に渡す文（許可の拒否の理由）は、その会話を開いているブラウザの言語にする。
+const claudeLang = (session) => session.lang || serverLang();
 
 function cancelPendingPermissions(session, message) {
   for (const id of [...session.pendingPermissions.keys()]) {
@@ -363,8 +368,8 @@ const server = http.createServer(async (req, res) => {
       return deny(res, 400, 'bad body');
     }
     const cwd = typeof body.cwd === 'string' && body.cwd.trim() !== '' ? path.resolve(body.cwd.trim()) : DEFAULT_DIR;
-    if (!path.isAbsolute(body.cwd ? body.cwd.trim() : DEFAULT_DIR)) return deny(res, 400, '作業フォルダは絶対パスで指定してください');
-    if (!isDirectory(cwd)) return deny(res, 400, `フォルダが存在しません: ${cwd}`);
+    if (!path.isAbsolute(body.cwd ? body.cwd.trim() : DEFAULT_DIR)) return deny(res, 400, msg(langOf(req), 'err.cwdNotAbsolute'));
+    if (!isDirectory(cwd)) return deny(res, 400, msg(langOf(req), 'err.noFolder', { dir: cwd }));
     const session = createNewSession(cwd);
     startProcess(session);
     notifyDashboard();
@@ -383,7 +388,7 @@ const server = http.createServer(async (req, res) => {
       return deny(res, 400, 'bad body');
     }
     const id = typeof body.id === 'string' ? body.id.trim().toLowerCase() : '';
-    if (!store.isValidSessionId(id)) return deny(res, 400, 'session_id の形式が正しくありません');
+    if (!store.isValidSessionId(id)) return deny(res, 400, msg(langOf(req), 'err.badSessionId'));
     const json = (obj) => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(obj));
@@ -391,14 +396,14 @@ const server = http.createServer(async (req, res) => {
     if (sessions.has(id)) return json({ id });
 
     const detected = store.detectFolderCandidates(id);
-    if (!detected.found) return deny(res, 404, 'この session_id の会話が見つかりません');
+    if (!detected.found) return deny(res, 404, msg(langOf(req), 'err.sessionNotFound'));
     let cwd = typeof body.cwd === 'string' && body.cwd.trim() !== '' ? body.cwd.trim() : null;
     if (cwd === null) {
       if (detected.candidates.length !== 1) return json({ needsFolder: true, candidates: detected.candidates });
       cwd = detected.candidates[0];
     }
-    if (!path.isAbsolute(cwd)) return deny(res, 400, '作業フォルダは絶対パスで指定してください');
-    if (!isDirectory(cwd)) return deny(res, 400, `フォルダが存在しません: ${cwd}`);
+    if (!path.isAbsolute(cwd)) return deny(res, 400, msg(langOf(req), 'err.cwdNotAbsolute'));
+    if (!isDirectory(cwd)) return deny(res, 400, msg(langOf(req), 'err.noFolder', { dir: cwd }));
 
     const now = new Date().toISOString();
     const meta = { id, cwd: path.resolve(cwd), title: detected.title, origin: 'added', hasConversation: true, createdAt: now, updatedAt: now };
@@ -448,7 +453,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify(body));
     } catch (e) {
-      return deny(res, e.code === 'BAD_BASE' ? 400 : e.code === 'TOO_LARGE' ? 413 : 500, e.message);
+      return deny(res, e.code === 'BAD_BASE' ? 400 : e.code === 'TOO_LARGE' ? 413 : 500, e.msgKey ? msg(langOf(req), e.msgKey, e.msgVars) : e.message);
     }
   }
 
@@ -495,7 +500,7 @@ const server = http.createServer(async (req, res) => {
     if (!pending) return deny(res, 404, 'no such permission request');
     const decision = body.allow === true
       ? { behavior: 'allow', updatedInput: pending.input }
-      : { behavior: 'deny', message: 'ユーザーがブラウザで拒否しました。' };
+      : { behavior: 'deny', message: msg(claudeLang(session), 'claude.userDenied') };
     answerPermission(session, body.id, decision);
     res.writeHead(204);
     return res.end();
@@ -516,7 +521,7 @@ const server = http.createServer(async (req, res) => {
       request: { subtype: 'interrupt' },
     }) + '\n');
     // 中断で claude 側の問い合わせは無効になるが、permission-mcp.js の待ちは残るため、こちらで閉じる。
-    cancelPendingPermissions(session, 'ユーザーが中断しました。');
+    cancelPendingPermissions(session, msg(claudeLang(session), 'claude.userInterrupted'));
     res.writeHead(204);
     return res.end();
   }
@@ -607,7 +612,7 @@ const CONTENT_TYPES = {
 const contentTypeOf = (file) => CONTENT_TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
 
 server.on('error', (err) => {
-  console.error(`待ち受けに失敗しました: ${err.message}`);
+  console.error(msg(serverLang(), 'log.listenFailed', { detail: err.message }));
   process.exit(1);
 });
 
@@ -617,8 +622,8 @@ for (const meta of store.loadAllMeta()) {
 }
 
 server.listen(PORT, HOST, () => {
-  console.log(`既定の作業フォルダ: ${DEFAULT_DIR}`);
-  console.log(`開く URL:          http://localhost:${PORT}/?t=${TOKEN}`);
+  console.log(msg(serverLang(), 'log.defaultDir', { dir: DEFAULT_DIR }));
+  console.log(msg(serverLang(), 'log.url', { url: `http://localhost:${PORT}/?t=${TOKEN}` }));
 });
 
 // 先に process.exit すると claude の終了を見届けられないため、全会話の終了を待ってから抜ける。

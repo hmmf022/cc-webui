@@ -5,6 +5,7 @@
 // MCP SDK は入れない（サプライチェーン対策）。必要なのは initialize / tools/list / tools/call だけ。
 const http = require('http');
 const readline = require('readline');
+const messages = require('./messages');
 
 const PORT = Number(process.env.WEBUI_PORT);
 const INTERNAL_TOKEN = process.env.WEBUI_INTERNAL_TOKEN || '';
@@ -57,7 +58,7 @@ async function handleToolCall(msg) {
   try {
     decision = await askServer(args);
   } catch (e) {
-    decision = { behavior: 'deny', message: `Web UI に問い合わせできなかったため拒否しました: ${e.message}` };
+    decision = { behavior: 'deny', message: messages.msg(messages.serverLang(), 'claude.askFailed', { detail: e.message }) };
   }
   send({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: JSON.stringify(decision) }] } });
 }

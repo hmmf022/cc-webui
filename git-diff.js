@@ -2,6 +2,7 @@
 // 作業フォルダの git 差分を、PR 画面（Files changed）と同じ範囲で組み立てる。
 // 範囲は「比べる元ブランチとの分岐点 〜 今の作業ツリー（未コミット分を含む）」。
 
+const { keyedError } = require('./messages');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -42,7 +43,7 @@ function git(cwd, args) {
     proc.on('error', reject);
     proc.on('close', (code) => {
       clearTimeout(timer);
-      if (tooLarge) return reject(Object.assign(new Error('差分が大きすぎます'), { code: 'TOO_LARGE' }));
+      if (tooLarge) return reject(keyedError('err.diffTooLarge', {}, 'TOO_LARGE'));
       resolve({ code, stdout: Buffer.concat(chunks).toString('utf8'), stderr });
     });
   });
@@ -50,7 +51,7 @@ function git(cwd, args) {
 
 async function gitOk(cwd, args) {
   const r = await git(cwd, args);
-  if (r.code !== 0) throw new Error(`git ${args[0]} に失敗しました: ${r.stderr.trim()}`);
+  if (r.code !== 0) throw keyedError('err.gitFailed', { command: args[0], detail: r.stderr.trim() });
   return r.stdout;
 }
 
@@ -82,13 +83,14 @@ async function defaultBase(info) {
 // base は画面から来るため、実在するブランチ名の一覧にあるものだけ受け付ける（任意の引数を git に渡さない）。
 async function resolveRange(info, requestedBase) {
   if (requestedBase && !info.branches.includes(requestedBase)) {
-    throw Object.assign(new Error('そのブランチはありません'), { code: 'BAD_BASE' });
+    throw keyedError('err.noSuchBranch', {}, 'BAD_BASE');
   }
   const base = requestedBase || (await defaultBase(info));
-  if (!info.hasHead) return { base, mergeBase: EMPTY_TREE, mergeBaseLabel: '（コミットなし）' };
+  // 分岐点が取れない場合の説明は画面の言語で出すため、ここでは種類（mergeBaseNote）だけ返す。
+  if (!info.hasHead) return { base, mergeBase: EMPTY_TREE, mergeBaseLabel: '', mergeBaseNote: 'noCommits' };
   if (!base) return { base: '', mergeBase: 'HEAD', mergeBaseLabel: 'HEAD' };
   const mb = await git(info.root, ['merge-base', base, 'HEAD']);
-  if (mb.code !== 0) return { base, mergeBase: 'HEAD', mergeBaseLabel: 'HEAD（共通の祖先なし）' };
+  if (mb.code !== 0) return { base, mergeBase: 'HEAD', mergeBaseLabel: 'HEAD', mergeBaseNote: 'unrelated' };
   const mergeBase = mb.stdout.trim();
   return { base, mergeBase, mergeBaseLabel: mergeBase.slice(0, 7) };
 }
@@ -223,6 +225,7 @@ async function summary(cwd, requestedBase) {
     branches: info.branches,
     base: range.base,
     mergeBase: range.mergeBaseLabel,
+    mergeBaseNote: range.mergeBaseNote,
     untrackedCount: untracked.length,
   };
 }
@@ -293,11 +296,11 @@ async function commitDiff(cwd, id, includeUntracked) {
   if (id === 'WORKTREE') {
     const files = info.hasHead ? await diffFiles(info.root, 'HEAD') : [];
     const extra = await withUntracked(info.root, files, includeUntracked);
-    return { isRepo: true, commit: { id, subject: '未コミットの変更' }, ...extra, files };
+    return { isRepo: true, commit: { id, subject: '' }, ...extra, files };
   }
   // 画面から来る値なので、40 桁の16進（引数として解釈されない形）で、実在するコミットだけ受け付ける。
   if (!COMMIT_ID.test(id) || (await git(info.root, ['cat-file', '-e', `${id}^{commit}`])).code !== 0) {
-    throw Object.assign(new Error('そのコミットはありません'), { code: 'BAD_BASE' });
+    throw keyedError('err.noSuchCommit', {}, 'BAD_BASE');
   }
   const meta = (await gitOk(info.root, ['log', '-1', '--format=%H%x1f%h%x1f%an%x1f%aI%x1f%P%x1f%s%x1f%b', id])).split('\x1f');
   const [, short, author, date, parents, subject, body] = meta;
