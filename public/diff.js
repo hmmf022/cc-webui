@@ -22,6 +22,12 @@
   const collapsed = new Set();
   const expandedLarge = new Set();
   let branchSet = new Set();
+  // Files changed（全体）か Commits（1コミットずつ）か。commitId が空ならコミット一覧を出す。
+  let tab = params.get('tab') === 'commits' ? 'commits' : 'files';
+  let commitId = params.get('commit') || '';
+  let commitList = { commits: [], uncommitted: false };
+  // 折りたたみ等の状態は、同じパスでもコミットごとに別に持つ。
+  const keyOf = (file) => `${tab === 'commits' ? commitId : ''}:${file.path}`;
 
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -148,11 +154,11 @@
     if (file.hunks.length === 0) return body;
 
     const count = lineCount(file);
-    if (count > LARGE_FILE_LINES && !expandedLarge.has(file.path)) {
+    if (count > LARGE_FILE_LINES && !expandedLarge.has(keyOf(file))) {
       const more = el('button', 'plain load-large', `大きい差分です（${count} 行）。表示する`);
       more.type = 'button';
       more.addEventListener('click', () => {
-        expandedLarge.add(file.path);
+        expandedLarge.add(keyOf(file));
         body.replaceWith(fileBody(file));
       });
       body.appendChild(more);
@@ -167,17 +173,17 @@
   const fileSection = (file, index) => {
     const section = el('section', 'diff-file');
     section.id = `file-${index}`;
-    if (collapsed.has(file.path)) section.classList.add('collapsed');
+    if (collapsed.has(keyOf(file))) section.classList.add('collapsed');
     const head = el('div', 'diff-file-head');
     const caret = el('button', 'caret', '▾');
     caret.type = 'button';
     caret.title = '折りたたむ／開く';
-    caret.setAttribute('aria-expanded', String(!collapsed.has(file.path)));
+    caret.setAttribute('aria-expanded', String(!collapsed.has(keyOf(file))));
     caret.addEventListener('click', () => {
       const nowCollapsed = section.classList.toggle('collapsed');
       caret.setAttribute('aria-expanded', String(!nowCollapsed));
-      if (nowCollapsed) collapsed.add(file.path);
-      else collapsed.delete(file.path);
+      if (nowCollapsed) collapsed.add(keyOf(file));
+      else collapsed.delete(keyOf(file));
     });
     head.appendChild(caret);
     head.appendChild(el('span', `badge status-${file.status}`, file.untracked ? '未追跡' : STATUS_LABELS[file.status] || file.status));
@@ -227,27 +233,122 @@
     }
   };
 
-  const render = () => {
-    const scrollTop = filesEl.scrollTop;
-    filesEl.replaceChildren();
-    if (!data.isRepo) {
-      treeEl.replaceChildren();
-      filesEl.appendChild(el('p', 'diff-empty', 'この作業フォルダは git の管理下にありません。'));
+  const formatDate = (iso) => new Date(iso).toLocaleString('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+  const setUrl = () => {
+    // 読み直しても同じ画面で開くよう、URL に残す。
+    const q = new URLSearchParams(location.search);
+    if (base) q.set('base', base);
+    else q.delete('base');
+    if (tab === 'commits') q.set('tab', 'commits');
+    else q.delete('tab');
+    if (tab === 'commits' && commitId) q.set('commit', commitId);
+    else q.delete('commit');
+    history.replaceState(null, '', `${location.pathname}?${q}`);
+  };
+
+  const commitEntries = () => [
+    ...commitList.commits,
+    ...(commitList.uncommitted ? [{ id: 'WORKTREE', subject: '未コミットの変更', uncommitted: true }] : []),
+  ];
+
+  const setTotals = (files) => {
+    const totals = $('totals');
+    if (!files) {
+      totals.replaceChildren();
       return;
     }
-    $('repo').textContent = data.root;
-    $('branch').textContent = data.branch || '（ブランチなし）';
-    $('merge-base').textContent = data.base ? `分岐点 ${data.mergeBase}` : '比べる元なし（未コミット分だけ）';
-    const add = data.files.reduce((s, f) => s + f.additions, 0);
-    const del = data.files.reduce((s, f) => s + f.deletions, 0);
-    const totals = $('totals');
-    totals.replaceChildren(el('span', '', `${data.files.length} ファイル `), el('span', 'plus', `+${add}`), el('span', '', ' '), el('span', 'minus', `−${del}`));
-    $('untracked-label').textContent = `未追跡 ${data.untrackedCount} 件を表示`;
+    const add = files.reduce((n, f) => n + f.additions, 0);
+    const del = files.reduce((n, f) => n + f.deletions, 0);
+    totals.replaceChildren(el('span', '', `${files.length} ファイル `), el('span', 'plus', `+${add}`), el('span', '', ' '), el('span', 'minus', `−${del}`));
+  };
+
+  const updateTabs = () => {
+    $('tab-files').setAttribute('aria-selected', String(tab === 'files'));
+    $('tab-commits').setAttribute('aria-selected', String(tab === 'commits'));
+    $('count-commits').textContent = String(commitEntries().length);
+    // 未追跡ファイルは、作業ツリーを含む表示（全体・未コミット）でだけ意味がある。
+    $('untracked-wrap').hidden = !(tab === 'files' || commitId === 'WORKTREE');
+    document.body.classList.toggle('commit-list-mode', tab === 'commits' && !commitId);
+  };
+
+  const renderFiles = (files, before) => {
+    const scrollTop = filesEl.scrollTop;
+    filesEl.replaceChildren();
+    if (before) filesEl.appendChild(before);
+    setTotals(files);
+    if (data.untrackedCount !== undefined) $('untracked-label').textContent = `未追跡 ${data.untrackedCount} 件を表示`;
     if (data.untrackedTruncated) statusEl.textContent = '未追跡が多いため、先頭 300 件だけ表示しています。';
-    renderTree(data.files);
-    if (data.files.length === 0) filesEl.appendChild(el('p', 'diff-empty', '変更はありません。'));
-    data.files.forEach((file, i) => filesEl.appendChild(fileSection(file, i)));
+    renderTree(files);
+    if (files.length === 0) filesEl.appendChild(el('p', 'diff-empty', '変更はありません。'));
+    files.forEach((file, i) => filesEl.appendChild(fileSection(file, i)));
     filesEl.scrollTop = scrollTop;
+  };
+
+  const openCommit = (id) => {
+    commitId = id;
+    filesEl.scrollTop = 0;
+    setUrl();
+    load();
+  };
+
+  const navButton = (label, id) => {
+    const b = el('button', 'plain small', label);
+    b.type = 'button';
+    if (id === null) b.disabled = true;
+    else b.addEventListener('click', () => openCommit(id));
+    return b;
+  };
+
+  // 1コミット表示の上に出す見出し（GitHub のコミット画面と同じく、前後のコミットへ移れる）。
+  const commitHeader = (commit) => {
+    const entries = commitEntries();
+    const idx = entries.findIndex((e) => e.id === commit.id);
+    const box = el('div', 'commit-head');
+    const nav = el('div', 'commit-nav');
+    nav.appendChild(navButton('← コミット一覧', ''));
+    nav.appendChild(navButton('前へ', idx > 0 ? entries[idx - 1].id : null));
+    nav.appendChild(navButton('次へ', idx >= 0 && idx < entries.length - 1 ? entries[idx + 1].id : null));
+    if (idx >= 0) nav.appendChild(el('span', 'meta', `${idx + 1} / ${entries.length}`));
+    box.appendChild(nav);
+    box.appendChild(el('h2', 'commit-subject', commit.subject));
+    if (commit.body) box.appendChild(el('pre', 'commit-body', commit.body));
+    if (commit.short) box.appendChild(el('div', 'meta', `${commit.short} · ${commit.author} · ${formatDate(commit.date)}`));
+    return box;
+  };
+
+  const renderCommitList = () => {
+    filesEl.replaceChildren();
+    treeEl.replaceChildren();
+    setTotals(null);
+    const entries = commitEntries();
+    if (entries.length === 0) {
+      filesEl.appendChild(el('p', 'diff-empty', '比べる元からのコミットも、未コミットの変更もありません。'));
+      return;
+    }
+    const list = el('ol', 'commit-list');
+    for (const c of entries) {
+      const li = el('li', c.uncommitted ? 'uncommitted' : '');
+      const title = el('button', 'commit-link', c.subject);
+      title.type = 'button';
+      title.addEventListener('click', () => openCommit(c.id));
+      li.appendChild(title);
+      if (!c.uncommitted) {
+        li.appendChild(el('div', 'meta', `${c.short} · ${c.author} · ${formatDate(c.date)}`));
+        if (c.body) li.appendChild(el('div', 'commit-body-first', c.body.split('\n')[0]));
+      } else {
+        li.appendChild(el('div', 'meta', 'まだコミットしていない、作業ツリーの変更'));
+      }
+      list.appendChild(li);
+    }
+    filesEl.appendChild(list);
+  };
+
+  const render = () => {
+    updateTabs();
+    if (tab === 'commits' && !commitId) return renderCommitList();
+    if (tab === 'commits') return data && data.commit ? renderFiles(data.files, commitHeader(data.commit)) : undefined;
+    return renderFiles(data.files, null);
   };
 
   // ---------- 読み込み ----------
@@ -259,18 +360,32 @@
     statusEl.textContent = '読み込み中…';
     try {
       const summary = await api('/api/diff/summary', { base });
-      if (summary.isRepo) {
-        branchSet = new Set(summary.branches);
-        const list = $('branches');
-        list.replaceChildren(...summary.branches.map((b) => {
-          const o = el('option');
-          o.value = b;
-          return o;
-        }));
-        base = summary.base;
-        baseInput.value = base;
+      if (!summary.isRepo) {
+        treeEl.replaceChildren();
+        filesEl.replaceChildren(el('p', 'diff-empty', 'この作業フォルダは git の管理下にありません。'));
+        statusEl.textContent = '';
+        return;
       }
-      data = await api('/api/diff', { base, untracked: untrackedBox.checked ? '1' : '0' });
+      branchSet = new Set(summary.branches);
+      $('branches').replaceChildren(...summary.branches.map((b) => {
+        const o = el('option');
+        o.value = b;
+        return o;
+      }));
+      base = summary.base;
+      baseInput.value = base;
+      $('repo').textContent = summary.root;
+      $('branch').textContent = summary.branch || '（ブランチなし）';
+      $('merge-base').textContent = summary.base ? `分岐点 ${summary.mergeBase}` : '比べる元なし（未コミット分だけ）';
+      commitList = await api('/api/diff/commits', { base });
+      // 表示中のコミットが範囲から外れた（比べる元を変えた等）ら一覧に戻す。
+      if (commitId && !commitEntries().some((c) => c.id === commitId)) {
+        commitId = '';
+        setUrl();
+      }
+      const untracked = untrackedBox.checked ? '1' : '0';
+      if (tab === 'files') data = await api('/api/diff', { base, untracked });
+      else if (commitId) data = await api('/api/diff/commit', { id: commitId, untracked });
       statusEl.textContent = '';
       render();
     } catch (err) {
@@ -280,12 +395,22 @@
     }
   };
 
+  const setTab = (next) => {
+    tab = next;
+    commitId = '';
+    filesEl.scrollTop = 0;
+    setUrl();
+    load();
+  };
+  $('tab-files').addEventListener('click', () => setTab('files'));
+  $('tab-commits').addEventListener('click', () => setTab('commits'));
+
   const setView = (next) => {
     view = next;
     localStorage.setItem('diffView', next);
     $('view-split').setAttribute('aria-pressed', String(next === 'split'));
     $('view-unified').setAttribute('aria-pressed', String(next === 'unified'));
-    if (data) render();
+    if (data || tab === 'commits') render();
   };
 
   $('view-split').addEventListener('click', () => setView('split'));
@@ -301,10 +426,7 @@
       return;
     }
     base = next;
-    // 読み直しても同じ比べる元で開くよう、URL に残す。
-    const q = new URLSearchParams(location.search);
-    q.set('base', base);
-    history.replaceState(null, '', `${location.pathname}?${q}`);
+    setUrl();
     load();
   });
 

@@ -227,33 +227,84 @@ async function summary(cwd, requestedBase) {
   };
 }
 
+// from と to（省略時は今の作業ツリー）の差分を、ファイルごとに分解して返す。
+async function diffFiles(root, from, to) {
+  const revs = to ? [from, to] : [from];
+  const common = ['--no-color', '--no-ext-diff', '--no-textconv', '-M', ...revs, '--'];
+  const nameStatus = parseNameStatus(await gitOk(root, ['diff', '--name-status', '-z', ...common]));
+  const patches = splitPatch(await gitOk(root, ['diff', '--patch', ...common]));
+  return nameStatus.map((f, i) => ({ ...f, ...parseFilePatch(patches[i] || '') }));
+}
+
+async function withUntracked(root, files, includeUntracked) {
+  const untracked = await listUntracked(root);
+  if (includeUntracked) {
+    for (const p of untracked.slice(0, MAX_UNTRACKED_FILES)) {
+      const f = untrackedFile(root, p);
+      if (f) files.push(f);
+    }
+  }
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { untrackedCount: untracked.length, untrackedTruncated: includeUntracked && untracked.length > MAX_UNTRACKED_FILES };
+}
+
 async function diff(cwd, requestedBase, includeUntracked) {
   const info = await repoInfo(cwd);
   if (!info.isRepo) return { isRepo: false };
   const range = await resolveRange(info, requestedBase);
   // 比べる元のコミットと「今の作業ツリー」を比べる（コミット済み＋ステージ済み＋未ステージをまとめて）。
-  const common = ['--no-color', '--no-ext-diff', '--no-textconv', '-M', range.mergeBase, '--'];
-  const nameStatus = parseNameStatus(await gitOk(info.root, ['diff', '--name-status', '-z', ...common]));
-  const patches = splitPatch(await gitOk(info.root, ['diff', '--patch', ...common]));
-  const files = nameStatus.map((f, i) => ({ ...f, ...parseFilePatch(patches[i] || '') }));
-  const untracked = await listUntracked(info.root);
-  if (includeUntracked) {
-    for (const p of untracked.slice(0, MAX_UNTRACKED_FILES)) {
-      const f = untrackedFile(info.root, p);
-      if (f) files.push(f);
-    }
-  }
-  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const files = await diffFiles(info.root, range.mergeBase);
+  const extra = await withUntracked(info.root, files, includeUntracked);
   return {
     isRepo: true,
     root: info.root,
     branch: info.branch,
     base: range.base,
     mergeBase: range.mergeBaseLabel,
-    untrackedCount: untracked.length,
-    untrackedTruncated: includeUntracked && untracked.length > MAX_UNTRACKED_FILES,
+    ...extra,
     files,
   };
 }
 
-module.exports = { summary, diff, parseFilePatch, parseNameStatus };
+const COMMIT_ID = /^[0-9a-f]{40}$/;
+
+// 分岐点から HEAD までのコミット（古い順。GitHub の Commits タブと同じ並び）。
+async function commits(cwd, requestedBase) {
+  const info = await repoInfo(cwd);
+  if (!info.isRepo) return { isRepo: false };
+  const range = await resolveRange(info, requestedBase);
+  let list = [];
+  if (COMMIT_ID.test(range.mergeBase)) {
+    const out = await gitOk(info.root, ['log', '--reverse', '--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%b%x1e', `${range.mergeBase}..HEAD`]);
+    list = out.split('\x1e').map((r) => r.replace(/^\n/, '')).filter(Boolean).map((r) => {
+      const [id, short, author, date, subject, body] = r.split('\x1f');
+      return { id, short, author, date, subject, body: (body || '').trim() };
+    });
+  }
+  // 未コミットの変更があれば、最後に「未コミット」として並べる（コミット前の作業を同じ形で見るため）。
+  const dirty = info.hasHead && (await git(info.root, ['diff', '--quiet', 'HEAD', '--'])).code === 1;
+  return { isRepo: true, commits: list, uncommitted: dirty };
+}
+
+// 1 コミット分の差分（親との比較）。id が WORKTREE なら HEAD と今の作業ツリーの差分。
+async function commitDiff(cwd, id, includeUntracked) {
+  const info = await repoInfo(cwd);
+  if (!info.isRepo) return { isRepo: false };
+  if (id === 'WORKTREE') {
+    const files = info.hasHead ? await diffFiles(info.root, 'HEAD') : [];
+    const extra = await withUntracked(info.root, files, includeUntracked);
+    return { isRepo: true, commit: { id, subject: '未コミットの変更' }, ...extra, files };
+  }
+  // 画面から来る値なので、40 桁の16進（引数として解釈されない形）で、実在するコミットだけ受け付ける。
+  if (!COMMIT_ID.test(id) || (await git(info.root, ['cat-file', '-e', `${id}^{commit}`])).code !== 0) {
+    throw Object.assign(new Error('そのコミットはありません'), { code: 'BAD_BASE' });
+  }
+  const meta = (await gitOk(info.root, ['log', '-1', '--format=%H%x1f%h%x1f%an%x1f%aI%x1f%P%x1f%s%x1f%b', id])).split('\x1f');
+  const [, short, author, date, parents, subject, body] = meta;
+  // マージコミットは最初の親と比べる。親が無い最初のコミットは空ツリーと比べる。
+  const parent = parents.trim().split(' ')[0] || EMPTY_TREE;
+  const files = await diffFiles(info.root, parent, id);
+  return { isRepo: true, commit: { id, short, author, date, subject, body: (body || '').trim() }, untrackedCount: 0, files };
+}
+
+module.exports = { summary, diff, commits, commitDiff, parseFilePatch, parseNameStatus };

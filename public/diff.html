@@ -17,6 +17,10 @@
       <svg class="moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
     </button>
   </header>
+  <div class="diff-tabs" role="tablist">
+    <button id="tab-files" type="button" role="tab">Files changed</button>
+    <button id="tab-commits" type="button" role="tab">Commits <span id="count-commits" class="count"></span></button>
+  </div>
   <div class="diff-toolbar">
     <form id="base-form" class="base-form">
       <span id="branch" class="branch-name"></span>
@@ -26,7 +30,7 @@
       <span id="merge-base" class="meta"></span>
     </form>
     <span id="totals" class="totals"></span>
-    <label class="untracked-toggle"><input id="untracked" type="checkbox"> <span id="untracked-label">未追跡</span></label>
+    <label id="untracked-wrap" class="untracked-toggle"><input id="untracked" type="checkbox"> <span id="untracked-label">未追跡</span></label>
     <div class="view-switch" role="group" aria-label="表示の形">
       <button id="view-split" type="button">Split</button>
       <button id="view-unified" type="button">Unified</button>

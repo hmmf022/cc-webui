@@ -408,15 +408,18 @@ const server = http.createServer(async (req, res) => {
   }
 
   // 差分の読み取り。カスタムヘッダの合言葉が要るため、他サイトのページからは（CORS の事前確認で）呼べない。
-  if (req.method === 'GET' && (url.pathname === '/api/diff' || url.pathname === '/api/diff/summary')) {
+  if (req.method === 'GET' && ['/api/diff', '/api/diff/summary', '/api/diff/commits', '/api/diff/commit'].includes(url.pathname)) {
     if (!tokenMatches(req.headers['x-webui-token'])) return deny(res, 403, 'bad token');
     const session = findSession(url, res);
     if (!session) return;
     const base = url.searchParams.get('base') || '';
     try {
-      const body = url.pathname === '/api/diff/summary'
-        ? await gitDiff.summary(session.cwd, base)
-        : await gitDiff.diff(session.cwd, base, url.searchParams.get('untracked') === '1');
+      const untracked = url.searchParams.get('untracked') === '1';
+      let body;
+      if (url.pathname === '/api/diff/summary') body = await gitDiff.summary(session.cwd, base);
+      else if (url.pathname === '/api/diff/commits') body = await gitDiff.commits(session.cwd, base);
+      else if (url.pathname === '/api/diff/commit') body = await gitDiff.commitDiff(session.cwd, url.searchParams.get('id') || '', untracked);
+      else body = await gitDiff.diff(session.cwd, base, untracked);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify(body));
     } catch (e) {

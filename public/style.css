@@ -354,3 +354,30 @@ body.diff-page { --add-bg: color-mix(in srgb, var(--ok) 16%, transparent); --del
 .diff-table.split td.code:nth-child(2) { border-right: 1px solid var(--border); }
 .diff-table tr.hunk td { background: color-mix(in srgb, var(--info) 10%, transparent); color: var(--muted); padding: 3px 12px; }
 .diff-table tr.nl-note td { color: var(--muted); font-size: 11.5px; padding: 0 12px 0 116px; }
+.diff-tabs { display: flex; gap: 4px; padding: 8px 20px 0; border-bottom: 1px solid var(--border); }
+.diff-tabs button {
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 6px 12px;
+  font-weight: 500;
+}
+.diff-tabs button:hover { color: var(--fg); filter: none; }
+.diff-tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
+.diff-tabs .count { font-size: 12px; background: var(--code-bg); border-radius: 999px; padding: 0 7px; margin-left: 4px; }
+body.commit-list-mode .file-tree { display: none; }
+.commit-list { list-style: none; margin: 0; padding: 0; max-width: 960px; }
+.commit-list li { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 10px 14px; margin-bottom: 10px; }
+.commit-list li.uncommitted { border-style: dashed; }
+.commit-link { background: transparent; color: var(--fg); padding: 0; font-weight: 600; text-align: left; }
+.commit-link:hover { color: var(--accent); filter: none; }
+.commit-list .meta { font-family: var(--font-mono); font-size: 12px; margin-top: 2px; }
+.commit-body-first { color: var(--muted); font-size: 13px; margin-top: 4px; }
+.commit-head { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 10px 14px; margin-bottom: 16px; }
+.commit-nav { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+.commit-subject { font-size: 17px; font-weight: 600; margin: 4px 0; }
+.commit-body { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-sans); font-size: 14px; color: var(--fg); margin: 6px 0 8px; }
+.commit-head .meta { font-family: var(--font-mono); font-size: 12px; }
+[hidden] { display: none !important; }
