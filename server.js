@@ -12,6 +12,9 @@ const store = require('./store');
 const PORT = Number(process.env.PORT || 8787);
 const DEFAULT_DIR = path.resolve(process.argv[2] || process.cwd());
 const TOKEN = crypto.randomBytes(24).toString('hex');
+// 報告の HTML を iframe で見せるための、ファイル読み取り専用の合言葉。iframe の URL は報告内のスクリプトから
+// 読めるため、送信や許可の操作ができる TOKEN とは分けておく。
+const FILE_TOKEN = crypto.randomBytes(24).toString('hex');
 // permission-mcp.js 専用。ブラウザ用と分け、ブラウザ側から許可の問い合わせを偽装できないようにする。
 const INTERNAL_TOKEN = crypto.randomBytes(24).toString('hex');
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -296,7 +299,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       'Content-Type': type,
       // claude の出力に HTML が混ざっても実行されないよう、外部読み込みとインラインスクリプトを禁止する。
-      'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Cache-Control': 'no-store',
@@ -387,7 +390,7 @@ const server = http.createServer(async (req, res) => {
       'Cache-Control': 'no-store',
       Connection: 'keep-alive',
     });
-    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session) })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN })}\n\n`);
     for (const event of ensureHistory(session)) res.write(`data: ${JSON.stringify(event)}\n\n`);
     // ターミナルの会話などはターンの終わり（result）が記録に残らず、再送だけでは応答中のまま見えるため、今の状態を送る。
     res.write(`data: ${JSON.stringify({ type: 'webui_state', responding: session.turnActive, running: isRunning(session) })}\n\n`);
@@ -497,8 +500,62 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify(decision));
   }
 
+  // 作業フォルダ内のファイル配信（報告 HTML の埋め込み用）。報告内の相対パス（画像・CSS）が解決できるよう、
+  // クエリではなくパスで /files/<FILE_TOKEN>/<会話ID>/<作業フォルダからの相対パス> と受ける。
+  if (req.method === 'GET' && url.pathname.startsWith('/files/')) {
+    const [, , fileToken, sessionId, ...rest] = url.pathname.split('/');
+    if (!tokenMatches(fileToken, FILE_TOKEN)) return deny(res, 403, 'bad token');
+    const session = sessions.get(sessionId || '');
+    if (!session) return deny(res, 404, 'no such session');
+    let relative;
+    try {
+      relative = rest.map(decodeURIComponent).join('/');
+    } catch (e) {
+      return deny(res, 400, 'bad path');
+    }
+    // シンボリックリンクで外を指すファイルも弾くため、実体のパスで作業フォルダの内側か確かめる。
+    let real;
+    let root;
+    try {
+      root = fs.realpathSync(session.cwd);
+      real = fs.realpathSync(path.resolve(root, relative));
+    } catch (e) {
+      return deny(res, 404, 'not found');
+    }
+    if (!real.startsWith(root + path.sep) || !fs.statSync(real).isFile()) return deny(res, 404, 'not found');
+    res.writeHead(200, {
+      'Content-Type': contentTypeOf(real),
+      // 新しいタブで直接開いた場合も、このアプリと別のオリジン扱いにして API や画面に触れさせない。
+      // 報告が CDN のライブラリや外部画像を読めるよう、外部読み込みは止めない（利用者の判断）。
+      'Content-Security-Policy': 'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox',
+      'X-Content-Type-Options': 'nosniff',
+      // 外部読み込み時に URL（ファイル用の合言葉を含む）を送らない。
+      'Referrer-Policy': 'no-referrer',
+      'Cache-Control': 'no-store',
+    });
+    return fs.createReadStream(real).pipe(res);
+  }
+
   deny(res, 404, 'not found');
 });
+
+const CONTENT_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.txt': 'text/plain; charset=utf-8',
+  '.csv': 'text/plain; charset=utf-8',
+  '.md': 'text/plain; charset=utf-8',
+};
+const contentTypeOf = (file) => CONTENT_TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
 
 server.on('error', (err) => {
   console.error(`待ち受けに失敗しました: ${err.message}`);

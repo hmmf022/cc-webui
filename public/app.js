@@ -2,7 +2,8 @@
   // claude の出力はすべて textContent で入れる。innerHTML を使うと出力中の HTML が実行されるため。
   const params = new URLSearchParams(location.search);
   const token = params.get('t') || '';
-  const sessionQuery = `s=${encodeURIComponent(params.get('s') || '')}`;
+  const sessionId = params.get('s') || '';
+  const sessionQuery = `s=${encodeURIComponent(sessionId)}`;
   const log = document.getElementById('log');
   const form = document.getElementById('form');
   const input = document.getElementById('input');
@@ -18,6 +19,66 @@
   // claude が止まっている状態。発言すればサーバが起こし直すので、送信は止めない。
   let stopped = false;
   let sessionTitle = '';
+  let sessionCwd = '';
+  let fileToken = '';
+  // Write/Edit で書かれた HTML。結果が成功で返ってきたら埋め込む。tool_use_id → パス。
+  const pendingHtmlWrites = new Map();
+  const HTML_PATH = /^[^\s`'"<>|]+\.html?$/i;
+
+  // 作業フォルダの外は配信しないので、相対パスにできないものは null。
+  const toRelative = (p) => {
+    if (p.startsWith('/')) return p.startsWith(`${sessionCwd}/`) ? p.slice(sessionCwd.length + 1) : null;
+    return p.replace(/^\.\//, '');
+  };
+  const fileUrl = (relative) => `/files/${fileToken}/${encodeURIComponent(sessionId)}/${relative.split('/').map(encodeURIComponent).join('/')}`;
+
+  // 報告内のスクリプトは動かすが、sandbox で別オリジン扱いにして、この画面・合言葉・API に触れさせない。
+  const reportCard = (filePath) => {
+    const card = el('div', 'entry report');
+    const head = el('div', 'report-head');
+    head.appendChild(el('span', 'report-path', filePath));
+    const relative = toRelative(filePath);
+    if (relative === null) {
+      card.appendChild(head);
+      card.appendChild(el('div', 'error-line', '作業フォルダの外のファイルは表示できません。'));
+      return card;
+    }
+    const url = fileUrl(relative);
+    const open = el('a', 'report-open', '新しいタブで開く');
+    open.href = url;
+    open.target = '_blank';
+    open.rel = 'noopener noreferrer';
+    const close = el('button', 'report-close', '閉じる');
+    close.type = 'button';
+    close.addEventListener('click', () => card.remove());
+    head.appendChild(open);
+    head.appendChild(close);
+    card.appendChild(head);
+    const frameWrap = el('div', 'report-frame');
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
+    frame.setAttribute('referrerpolicy', 'no-referrer');
+    frame.src = url;
+    frameWrap.appendChild(frame);
+    card.appendChild(frameWrap);
+    return card;
+  };
+
+  // 返答中の `xxx.html` を押すと、その返答の直後に埋め込む。
+  const linkHtmlPaths = (container, entryNode) => {
+    for (const code of container.querySelectorAll('code')) {
+      if (code.closest('pre')) continue;
+      const text = code.textContent.trim();
+      if (!HTML_PATH.test(text)) continue;
+      code.classList.add('html-link');
+      code.title = 'クリックで報告を表示';
+      code.addEventListener('click', () => {
+        const card = reportCard(text);
+        entryNode.after(card);
+        card.scrollIntoView({ block: 'nearest' });
+      });
+    }
+  };
   let interruptRequested = false;
 
   const el = (tag, className, text) => {
@@ -94,6 +155,8 @@
   const handlers = {
     webui_hello(ev) {
       cwdEl.textContent = ev.cwd;
+      sessionCwd = ev.cwd;
+      fileToken = ev.fileToken || '';
       sessionTitle = ev.title || '';
       stopped = !ev.running;
       updateStatus();
@@ -157,10 +220,16 @@
       for (const block of ev.message.content || []) {
         if (block.type === 'text' && block.text.trim() !== '') {
           const wrap = entry('assistant', 'Claude');
-          wrap.appendChild(window.renderMarkdown(block.text));
+          const md = window.renderMarkdown(block.text);
+          linkHtmlPaths(md, wrap);
+          wrap.appendChild(md);
           append(wrap);
         } else if (block.type === 'tool_use') {
           toolNames.set(block.id, block.name);
+          const target = block.input && block.input.file_path;
+          if ((block.name === 'Write' || block.name === 'Edit') && typeof target === 'string' && /\.html?$/i.test(target)) {
+            pendingHtmlWrites.set(block.id, target);
+          }
           const wrap = entry('tool');
           wrap.appendChild(collapsible(`${summarizeInput(block.name, block.input)}`, JSON.stringify(block.input, null, 2)));
           append(wrap);
@@ -176,6 +245,11 @@
         const wrap = entry('tool');
         wrap.appendChild(collapsible(label, toolResultText(block.content), block.is_error));
         append(wrap);
+        const htmlPath = pendingHtmlWrites.get(block.tool_use_id);
+        if (htmlPath) {
+          pendingHtmlWrites.delete(block.tool_use_id);
+          if (!block.is_error) append(reportCard(htmlPath));
+        }
       }
     },
     result(ev) {
