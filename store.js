@@ -141,6 +141,9 @@ function transcriptToEvents(file) {
     const content = record.message.content;
     const ts = record.timestamp || '';
     if (record.type === 'assistant') {
+      // 中断後の再開時に Claude Code が穴埋めで書く返答（No response requested. 等）。
+      // 再開した位置に出るため中断の印にはならない。中断は画面側の記録（中断しました）で表す。
+      if (record.message.model === '<synthetic>') continue;
       if (Array.isArray(content)) events.push({ type: 'assistant', message: { content }, ts });
       continue;
     }
