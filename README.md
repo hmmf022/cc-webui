@@ -11,6 +11,7 @@ The UI is shown in English or Japanese, following your browser's language settin
 - **Chat**: Replies are rendered as Markdown. Tool calls and their results are shown collapsed
 - **Approve in the browser**: Runs in auto mode and shows a permission card only for actions that need confirmation. Answer with Allow / Deny
 - **Questions and plans**: When Claude asks a question (AskUserQuestion), pick from the choices or type your own answer. A plan from plan mode is shown formatted; approve it, or send it back with what should change
+- **Messages between sessions**: When sessions talk to each other with SendMessage (for example, a planner and an implementer), messages received are shown as "From <session>" and messages sent as "→ To <session>", with the full text. Note that in auto mode, Claude Code may block a reply to another session unless you have told that session it may reply
 - **Interrupt**: Stop a response with the Stop button or Esc (same as Esc in the terminal)
 - **Dashboard**: Lists conversations and opens each one in its own tab. "Waiting for permission", "waiting for your answer" and "responding" are shown in the list and in the tab title
 - **Add terminal conversations**: Enter a `session_id` to add a conversation started in the terminal and continue it. The original working folder is detected automatically; if it cannot be determined, candidates are offered
