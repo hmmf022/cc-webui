@@ -46,7 +46,21 @@
 
   // ---------- 1ファイル分の表 ----------
 
-  const numCell = (n) => el('td', 'num', n === undefined ? '' : String(n));
+  // 行番号のセルは押してコメントを付ける場所。side は old（変更前）／new（変更後）。
+  const numCell = (n, side) => {
+    const td = el('td', 'num', n === undefined ? '' : String(n));
+    if (n !== undefined) {
+      td.dataset.side = side;
+      td.dataset.no = String(n);
+      td.title = 'クリックでコメント（Shift+クリックで範囲）';
+    }
+    return td;
+  };
+  const markRow = (tr, o, n) => {
+    if (o !== undefined) tr.dataset.o = String(o);
+    if (n !== undefined) tr.dataset.n = String(n);
+    return tr;
+  };
   const codeCell = (kind, text) => {
     const td = el('td', `code ${kind}`);
     td.appendChild(el('span', 'code-text', text));
@@ -84,9 +98,9 @@
           continue;
         }
         const kind = line.t === '+' ? 'add' : line.t === '-' ? 'del' : 'ctx';
-        const tr = el('tr', kind);
-        tr.appendChild(numCell(line.o));
-        tr.appendChild(numCell(line.n));
+        const tr = markRow(el('tr', kind), line.o, line.n);
+        tr.appendChild(numCell(line.o, 'old'));
+        tr.appendChild(numCell(line.n, 'new'));
         tr.appendChild(codeCell(kind, `${line.t === ' ' ? ' ' : line.t} ${line.s}`));
         tbody.appendChild(tr);
       }
@@ -103,10 +117,10 @@
     table.appendChild(colgroup);
     const tbody = el('tbody');
     const row = (left, right) => {
-      const tr = el('tr');
-      tr.appendChild(numCell(left ? left.o : undefined));
+      const tr = markRow(el('tr'), left ? left.o : undefined, right ? right.n : undefined);
+      tr.appendChild(numCell(left ? left.o : undefined, 'old'));
       tr.appendChild(left ? codeCell(left.t === '-' ? 'del' : 'ctx', left.s) : el('td', 'code empty'));
-      tr.appendChild(numCell(right ? right.n : undefined));
+      tr.appendChild(numCell(right ? right.n : undefined, 'new'));
       tr.appendChild(right ? codeCell(right.t === '+' ? 'add' : 'ctx', right.s) : el('td', 'code empty'));
       tbody.appendChild(tr);
     };
@@ -140,6 +154,248 @@
     return table;
   };
 
+  // ---------- コメント（書き溜めて Claude に送る） ----------
+  // 書き溜めは読み直しても消えないよう localStorage に置く。送ったら消す（行がずれて残しても誤解を生むため）。
+  const DRAFT_KEY = `diffDrafts:${sessionId}`;
+  const loadDrafts = () => {
+    try {
+      const list = JSON.parse(localStorage.getItem(DRAFT_KEY) || '[]');
+      // 送信待ちは画面を開いている間だけ。読み直したら書き溜めに戻す（二重送信を避ける）。
+      return Array.isArray(list) ? list.map((d) => ({ ...d, queued: false })) : [];
+    } catch (e) {
+      return [];
+    }
+  };
+  let drafts = loadDrafts();
+  const saveDrafts = () => {
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(drafts));
+    } catch (e) {
+      // 保存できなくても、開いている間は使える。
+    }
+  };
+  let sessionBusy = null;
+  let anchor = null;
+  let composer = null;
+  let pendingReload = false;
+
+  const scopeKey = () => (tab === 'files' ? `files:${base}` : `commit:${commitId}`);
+  const scopeLabel = () => {
+    if (tab === 'files') return base ? `${base} との分岐点から作業中の変更まで` : '未コミットの変更';
+    if (commitId === 'WORKTREE') return '未コミットの変更';
+    return data && data.commit ? `コミット ${data.commit.short}「${data.commit.subject}」` : `コミット ${commitId.slice(0, 7)}`;
+  };
+  const rangeLabel = (d) => `${d.start === d.end ? `${d.start}行目` : `${d.start}〜${d.end}行目`}（${d.side === 'new' ? '変更後' : '変更前'}）`;
+
+  const snippetOf = (file, side, start, end) => {
+    const out = [];
+    for (const hunk of file.hunks) {
+      for (const line of hunk.lines) {
+        const no = side === 'new' ? line.n : line.o;
+        const onSide = side === 'new' ? line.t !== '-' : line.t !== '+';
+        if (line.t !== '\\' && onSide && no >= start && no <= end) out.push({ mark: line.t, no, s: line.s });
+      }
+    }
+    return out;
+  };
+
+  // コードの中に ``` があっても囲みが壊れないよう、中身より長いバッククォートで囲む。
+  const fenceFor = (text) => '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+
+  const composeMessage = (items) => {
+    const parts = ['差分を見てのコメントです。返事はコメントごとに番号を付けてください。'];
+    items.forEach((d, i) => {
+      const code = d.snippet.map((l) => `${String(l.no).padStart(4)} ${l.mark} ${l.s}`).join('\n');
+      const fence = fenceFor(code);
+      parts.push(`## ${i + 1}. ${d.path} ${rangeLabel(d)}\n対象: ${d.scopeLabel}\n${fence}\n${code}\n${fence}\n${d.body}`);
+    });
+    return parts.join('\n\n');
+  };
+
+  const clearSelection = () => {
+    for (const tr of filesEl.querySelectorAll('tr.selected')) tr.classList.remove('selected');
+  };
+
+  const closeComposer = () => {
+    if (composer) composer.remove();
+    composer = null;
+    clearSelection();
+    if (pendingReload) {
+      pendingReload = false;
+      load();
+    }
+  };
+
+  const rowsInRange = (table, side, start, end) => [...table.querySelectorAll('tbody tr')].filter((tr) => {
+    const v = Number(side === 'new' ? tr.dataset.n : tr.dataset.o);
+    return v >= start && v <= end;
+  });
+
+  const fullRow = (table, className) => {
+    const tr = el('tr', className);
+    const td = el('td');
+    td.colSpan = table.classList.contains('split') ? 4 : 3;
+    tr.appendChild(td);
+    return { tr, td };
+  };
+
+  const openComposer = (table, file, side, start, end) => {
+    if (composer) composer.remove();
+    clearSelection();
+    const rows = rowsInRange(table, side, start, end);
+    rows.forEach((tr) => tr.classList.add('selected'));
+    const { tr, td } = fullRow(table, 'comment-row');
+    const box = el('div', 'comment-box');
+    box.appendChild(el('div', 'comment-target', `${file.path} ${rangeLabel({ side, start, end })}`));
+    const textarea = el('textarea');
+    textarea.rows = 3;
+    textarea.placeholder = 'コメント・質問（Ctrl+Enter で書き溜める、Esc で閉じる）';
+    box.appendChild(textarea);
+    const actions = el('div', 'comment-actions');
+    const make = () => ({
+      id: crypto.randomUUID(), scope: scopeKey(), scopeLabel: scopeLabel(), path: file.path, side, start, end,
+      snippet: snippetOf(file, side, start, end), body: textarea.value.trim(), queued: false,
+    });
+    const addDraft = () => {
+      if (!textarea.value.trim()) return;
+      drafts.push(make());
+      saveDrafts();
+      closeComposer();
+      render();
+    };
+    const sendNow = () => {
+      if (!textarea.value.trim()) return;
+      drafts.push({ ...make(), queued: true });
+      saveDrafts();
+      closeComposer();
+      render();
+      flushQueue();
+    };
+    const bAdd = el('button', '', '書き溜める');
+    const bSend = el('button', 'plain', 'すぐ送る');
+    const bCancel = el('button', 'plain', 'キャンセル');
+    for (const b of [bAdd, bSend, bCancel]) b.type = 'button';
+    bAdd.addEventListener('click', addDraft);
+    bSend.addEventListener('click', sendNow);
+    bCancel.addEventListener('click', closeComposer);
+    textarea.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        addDraft();
+      } else if (e.key === 'Escape') {
+        closeComposer();
+      }
+    });
+    actions.append(bAdd, bSend, bCancel);
+    box.appendChild(actions);
+    td.appendChild(box);
+    (rows[rows.length - 1] || table.querySelector('tbody tr:last-child')).after(tr);
+    composer = tr;
+    textarea.focus();
+  };
+
+  // 行番号のクリックで選び、書き溜めたコメントをその行の下に出す。
+  const attachComments = (table, file) => {
+    table.addEventListener('click', (e) => {
+      const cell = e.target.closest('td.num[data-no]');
+      if (!cell) return;
+      const side = cell.dataset.side;
+      const no = Number(cell.dataset.no);
+      let start = no;
+      let end = no;
+      if (e.shiftKey && anchor && anchor.path === file.path && anchor.side === side) {
+        start = Math.min(anchor.no, no);
+        end = Math.max(anchor.no, no);
+      } else {
+        anchor = { path: file.path, side, no };
+      }
+      openComposer(table, file, side, start, end);
+    });
+    for (const d of drafts) {
+      if (d.scope !== scopeKey() || d.path !== file.path) continue;
+      const rows = rowsInRange(table, d.side, d.end, d.end);
+      if (!rows.length) continue;
+      const { tr, td } = fullRow(table, 'draft-row');
+      const box = el('div', `draft-box${d.queued ? ' queued' : ''}`);
+      box.appendChild(el('div', 'comment-target', `${d.queued ? '送信待ち' : '書き溜め'}: ${rangeLabel(d)}`));
+      box.appendChild(el('div', 'draft-body', d.body));
+      if (!d.queued) {
+        const del = el('button', 'plain small', '削除');
+        del.type = 'button';
+        del.addEventListener('click', () => {
+          drafts = drafts.filter((x) => x.id !== d.id);
+          saveDrafts();
+          render();
+        });
+        box.appendChild(del);
+      }
+      td.appendChild(box);
+      rows[rows.length - 1].after(tr);
+    }
+  };
+
+  const updateReviewBar = () => {
+    const bar = $('review-bar');
+    const waiting = drafts.filter((d) => d.queued);
+    const pending = drafts.filter((d) => !d.queued);
+    bar.hidden = drafts.length === 0;
+    $('review-count').textContent = waiting.length
+      ? `${waiting.length} 件を、Claude の応答が終わったら送ります`
+      : `書き溜めたコメント ${pending.length} 件`;
+    $('review-send').hidden = pending.length === 0;
+    $('review-clear').hidden = pending.length === 0;
+    $('review-cancel').hidden = waiting.length === 0;
+  };
+
+  let sending = false;
+  const flushQueue = async () => {
+    updateReviewBar();
+    const items = drafts.filter((d) => d.queued);
+    // 応答中（または状態がまだ分からない間）は送らずに待つ。応答が終わった通知で呼び直す。
+    if (!items.length || sending || sessionBusy !== false) return;
+    sending = true;
+    try {
+      const res = await fetch(`/send?s=${encodeURIComponent(sessionId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-WebUI-Token': token },
+        body: JSON.stringify({ text: composeMessage(items) }),
+      });
+      if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+      const sent = new Set(items.map((d) => d.id));
+      drafts = drafts.filter((d) => !sent.has(d.id));
+      saveDrafts();
+      sessionBusy = true;
+      statusEl.textContent = `${items.length} 件のコメントを送りました。返事は会話のタブに出ます。`;
+      render();
+    } catch (err) {
+      for (const d of items) d.queued = false;
+      saveDrafts();
+      statusEl.textContent = `送れませんでした: ${err.message}`;
+      render();
+    } finally {
+      sending = false;
+      updateReviewBar();
+    }
+  };
+
+  $('review-send').addEventListener('click', () => {
+    for (const d of drafts) d.queued = true;
+    saveDrafts();
+    render();
+    flushQueue();
+  });
+  $('review-cancel').addEventListener('click', () => {
+    for (const d of drafts) d.queued = false;
+    saveDrafts();
+    render();
+  });
+  $('review-clear').addEventListener('click', () => {
+    drafts = drafts.filter((d) => d.queued);
+    saveDrafts();
+    render();
+  });
+
   const lineCount = (file) => file.hunks.reduce((sum, h) => sum + h.lines.length, 0);
 
   const fileBody = (file) => {
@@ -165,7 +421,9 @@
       return body;
     }
     const wrap = el('div', 'diff-table-wrap');
-    wrap.appendChild(view === 'split' ? splitTable(file) : unifiedTable(file));
+    const table = view === 'split' ? splitTable(file) : unifiedTable(file);
+    attachComments(table, file);
+    wrap.appendChild(table);
     body.appendChild(wrap);
     return body;
   };
@@ -346,6 +604,8 @@
 
   const render = () => {
     updateTabs();
+    updateReviewBar();
+    composer = null;
     if (tab === 'commits' && !commitId) return renderCommitList();
     if (tab === 'commits') return data && data.commit ? renderFiles(data.files, commitHeader(data.commit)) : undefined;
     return renderFiles(data.files, null);
@@ -440,8 +700,14 @@
     if (!me) return;
     if (!document.title.includes('｜') && me.title) document.title = `差分｜${me.title} - Claude Code`;
     const busy = (s) => s === 'responding' || s === 'permission';
-    if (busy(lastStatus) && !busy(me.status)) load();
+    if (busy(lastStatus) && !busy(me.status)) {
+      // 書きかけのコメントがあるときは読み直さない（消えるため）。閉じたときに読み直す。
+      if (composer && composer.querySelector('textarea').value.trim()) pendingReload = true;
+      else load();
+    }
     lastStatus = me.status;
+    sessionBusy = busy(me.status);
+    flushQueue();
   };
 
   setView(view);
