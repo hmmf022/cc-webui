@@ -531,6 +531,13 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(204);
       return res.end();
     }
+    // 計画の差し戻しは、直してほしい点を拒否の理由として渡す（ターミナルで「こう直して」と添えて戻すのと同じ）。
+    const feedback = pending.toolName === 'ExitPlanMode' && typeof body.feedback === 'string' ? body.feedback.trim().slice(0, 20000) : '';
+    if (body.allow !== true && feedback) {
+      answerPermission(session, body.id, { behavior: 'deny', message: msg(claudeLang(session), 'claude.planRevise', { feedback }) }, 'deny', { feedback });
+      res.writeHead(204);
+      return res.end();
+    }
     const decision = body.allow === true
       ? { behavior: 'allow', updatedInput: pending.input }
       : { behavior: 'deny', message: msg(claudeLang(session), 'claude.userDenied') };

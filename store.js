@@ -209,8 +209,8 @@ function rebuildHistory(meta) {
     for (const block of ev.message.content) {
       if (block.type === 'tool_use' && answers.has(block.id)) {
         history.push({ type: 'webui_permission', id: block.id, tool_name: block.name, tool_use_id: block.id, input: block.input });
-        const { decision, answers: given } = answers.get(block.id);
-        history.push({ type: 'webui_permission_answered', id: block.id, decision, answers: given });
+        const { decision, answers: given, feedback } = answers.get(block.id);
+        history.push({ type: 'webui_permission_answered', id: block.id, decision, answers: given, feedback });
       }
     }
   }

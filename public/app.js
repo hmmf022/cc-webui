@@ -211,6 +211,45 @@
     return card;
   };
 
+  // 計画の承認（ExitPlanMode）。計画は Markdown として整形して出し、直してほしい点を添えて戻せる。
+  const planCard = (ev) => {
+    const card = entry('permission plan-card', t('plan.title'));
+    card.appendChild(window.renderMarkdown(ev.input.plan));
+    const actions = el('div', 'permission-actions');
+    const approve = el('button', 'allow', t('plan.approve'));
+    const revise = el('button', 'reject', t('plan.revise'));
+    approve.type = 'button';
+    revise.type = 'button';
+    approve.addEventListener('click', () => answerPermission(ev.id, true));
+    revise.addEventListener('click', () => {
+      const box = el('div', 'plan-feedback');
+      const text = el('textarea');
+      text.rows = 3;
+      text.placeholder = t('plan.feedbackPlaceholder');
+      const send = el('button', 'reject', t('plan.sendBack'));
+      const cancel = el('button', 'plain', t('plan.cancel'));
+      send.type = 'button';
+      cancel.type = 'button';
+      const refresh = () => { send.disabled = !text.value.trim(); };
+      text.addEventListener('input', refresh);
+      send.addEventListener('click', () => answerPermission(ev.id, false, { feedback: text.value.trim() }));
+      cancel.addEventListener('click', () => { box.remove(); actions.hidden = false; });
+      const row = el('div', 'permission-actions');
+      row.append(send, cancel);
+      box.append(text, row);
+      actions.hidden = true;
+      actions.after(box);
+      refresh();
+      text.focus();
+      box.scrollIntoView({ block: 'nearest' });
+    });
+    actions.append(approve, revise);
+    card.appendChild(actions);
+    return card;
+  };
+
+  const isPlan = (ev) => ev.tool_name === 'ExitPlanMode' && ev.input && typeof ev.input.plan === 'string';
+
   const isQuestion = (ev) => ev.tool_name === 'AskUserQuestion' && ev.input && Array.isArray(ev.input.questions)
     && ev.input.questions.every((q) => q && typeof q.question === 'string' && Array.isArray(q.options));
 
@@ -267,8 +306,8 @@
     },
     webui_permission(ev) {
       if (ev.tool_use_id) toolUseIdsAskedByCard.add(ev.tool_use_id);
-      if (isQuestion(ev)) {
-        const card = questionCard(ev);
+      if (isQuestion(ev) || isPlan(ev)) {
+        const card = isPlan(ev) ? planCard(ev) : questionCard(ev);
         permissionCards.set(ev.id, card);
         append(card);
         updateStatus();
@@ -309,6 +348,12 @@
         } else {
           actions.replaceChildren(el('span', `permission-result ${ev.decision}`, ev.decision === 'deny' ? t('ask.skipped') : labels[ev.decision] || ev.decision));
         }
+      } else if (card.classList.contains('plan-card')) {
+        for (const box of card.querySelectorAll('.plan-feedback')) box.remove();
+        actions.hidden = false;
+        const label = ev.decision === 'allow' ? t('plan.approved') : ev.decision === 'deny' ? t('plan.sentBack') : labels[ev.decision] || ev.decision;
+        actions.replaceChildren(el('span', `permission-result ${ev.decision}`, label));
+        if (ev.feedback) actions.after(el('div', 'plan-feedback-sent', ev.feedback));
       } else {
         actions.replaceChildren(el('span', `permission-result ${ev.decision}`, labels[ev.decision] || ev.decision));
       }
