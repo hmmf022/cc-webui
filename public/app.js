@@ -290,6 +290,7 @@
   const events = new EventSource(`/events?t=${encodeURIComponent(token)}&${sessionQuery}`);
   events.onmessage = (message) => {
     const ev = JSON.parse(message.data);
+    if (ev.type === 'limits') return window.renderRateLimits(ev);
     const handler = handlers[ev.type];
     if (handler) handler(ev);
   };

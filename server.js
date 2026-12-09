@@ -34,6 +34,7 @@ const STATIC_FILES = {
   '/markdown.js': ['markdown.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/theme.js': ['theme.js', 'text/javascript; charset=utf-8'],
+  '/limits.js': ['limits.js', 'text/javascript; charset=utf-8'],
   '/diff': ['diff.html', 'text/html; charset=utf-8'],
   '/diff.js': ['diff.js', 'text/javascript; charset=utf-8'],
 };
@@ -117,6 +118,27 @@ const listSessions = () => [...sessions.values()].map(summaryOf).sort((a, b) => 
 
 // ダッシュボードには一覧を丸ごと送り直す。会話数は多くても数百件で、差分管理より単純さを取る。
 const dashboardClients = new Set();
+// claude は返事のたびに 5 時間枠と週の枠の使用量を知らせてくる。サーバを起動し直した直後は
+// 届くまで値がないため、前回の値を「いつの値か」と一緒に出す（live: false）。
+let rateLimits = store.loadRateLimits();
+let rateLimitsLive = false;
+const limitsMessage = () => `data: ${JSON.stringify({ type: 'limits', limits: rateLimits, live: rateLimitsLive })}\n\n`;
+
+function updateRateLimits(info) {
+  const pick = (w) => (w && typeof w.utilization === 'number' ? { utilization: w.utilization, resetsAt: w.resetsAt, status: w.status } : null);
+  const windows = (info && info.unifiedWindows) || {};
+  rateLimits = { fiveHour: pick(windows.five_hour), sevenDay: pick(windows.seven_day), receivedAt: Date.now() };
+  rateLimitsLive = true;
+  try {
+    store.saveRateLimits(rateLimits);
+  } catch (e) {
+    // 保存できなくても、起動している間は表示できる。
+  }
+  for (const res of dashboardClients) res.write(limitsMessage());
+  // 会話の画面には会話の通知の口で送る。一覧の口も開くと、ブラウザの同時接続の上限（6本）に早く届くため。
+  for (const s of sessions.values()) for (const res of s.clients) res.write(limitsMessage());
+}
+
 function notifyDashboard() {
   const data = `data: ${JSON.stringify({ type: 'sessions', sessions: listSessions() })}\n\n`;
   for (const res of dashboardClients) res.write(data);
@@ -171,6 +193,7 @@ function startProcess(session) {
         session.turnActive = false;
         touchMeta(session, {});
       }
+      if (event.type === 'rate_limit_event') updateRateLimits(event.rate_limit_info);
       broadcast(session, event);
       if (event.type === 'result' || (event.type === 'system' && event.subtype === 'init')) notifyDashboard();
     } catch (e) {
@@ -325,6 +348,7 @@ const server = http.createServer(async (req, res) => {
     });
     res.write(`data: ${JSON.stringify({ type: 'config', defaultDir: DEFAULT_DIR })}\n\n`);
     res.write(`data: ${JSON.stringify({ type: 'sessions', sessions: listSessions() })}\n\n`);
+    if (rateLimits) res.write(limitsMessage());
     dashboardClients.add(res);
     req.on('close', () => dashboardClients.delete(res));
     return;
@@ -398,6 +422,7 @@ const server = http.createServer(async (req, res) => {
     for (const event of ensureHistory(session)) res.write(`data: ${JSON.stringify(event)}\n\n`);
     // ターミナルの会話などはターンの終わり（result）が記録に残らず、再送だけでは応答中のまま見えるため、今の状態を送る。
     res.write(`data: ${JSON.stringify({ type: 'webui_state', responding: session.turnActive, running: isRunning(session) })}\n\n`);
+    if (rateLimits) res.write(limitsMessage());
     session.clients.add(res);
     session.lastActivity = Date.now();
     req.on('close', () => {

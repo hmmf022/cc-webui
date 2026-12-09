@@ -74,6 +74,7 @@
     const ev = JSON.parse(message.data);
     if (ev.type === 'config' && !$('new-cwd').value) $('new-cwd').value = ev.defaultDir;
     if (ev.type === 'sessions') render(ev.sessions);
+    if (ev.type === 'limits') window.renderRateLimits(ev);
     $('status').textContent = '';
   };
   events.onerror = () => {

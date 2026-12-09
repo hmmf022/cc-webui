@@ -31,6 +31,25 @@ function saveMeta(meta) {
   fs.renameSync(tmp, file);
 }
 
+// 使用量の枠はアカウント全体の値なので、会話ごとではなく1つだけ持つ。
+// 会話の一覧は会話の ID の形をした名前しか読まないため、同じフォルダに置いても混ざらない。
+const limitsFile = () => path.join(DATA_DIR, 'rate-limits.json');
+
+function saveRateLimits(limits) {
+  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  const tmp = `${limitsFile()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(limits), { mode: 0o600 });
+  fs.renameSync(tmp, limitsFile());
+}
+
+function loadRateLimits() {
+  try {
+    return JSON.parse(fs.readFileSync(limitsFile(), 'utf8'));
+  } catch (e) {
+    return null;
+  }
+}
+
 function loadAllMeta() {
   if (!fs.existsSync(DATA_DIR)) return [];
   const metas = [];
@@ -202,6 +221,8 @@ module.exports = {
   isDirectory,
   saveMeta,
   loadAllMeta,
+  saveRateLimits,
+  loadRateLimits,
   appendUiEvent,
   findTranscript,
   detectFolderCandidates,

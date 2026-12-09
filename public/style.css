@@ -418,3 +418,6 @@ body.commit-list-mode .file-tree { display: none; }
   font-size: 14px;
 }
 .review-bar button { padding: 6px 16px; }
+.limits { display: flex; gap: 14px; align-items: baseline; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.limits .near { color: var(--warn); font-weight: 600; }
+.limits .over { color: var(--danger); font-weight: 600; }
