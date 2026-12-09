@@ -17,6 +17,7 @@ The UI text is in Japanese.
 - **Embedded HTML reports**: `.html` files written by Claude are displayed inside the conversation. You can also open one by clicking an `xxx.html` path in a reply
 - **Diff (PR-style)**: The 差分 button in a conversation's header shows the git changes in its working folder like GitHub's pull request page — from the branch point to uncommitted work, in Split or Unified view, with a Commits tab to step through one commit at a time. It refreshes automatically when a response ends
 - **Comments on the diff**: Click a line number (Shift-click for a range) to comment on it. Collect comments and send them together (まとめて送る), or send one right away (すぐ送る). They are sent to Claude as a message with the file, lines and code attached; if Claude is responding, they are sent when it finishes
+- **Usage limits**: The header of the conversation and the dashboard shows how much of the 5-hour and weekly limits is used and when each resets, turning yellow when the limit is near and red when it is reached. The value is updated with each reply; after a restart, the last value is shown with the time it was received
 - **Light / dark**: Follows the OS setting and can be toggled with the button at the top right
 
 ## Requirements
