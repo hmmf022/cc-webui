@@ -8,7 +8,13 @@
   const pad = (n) => String(n).padStart(2, '0');
   const sameDay = (a, b) => a.toDateString() === b.toDateString();
   const clock = (d) => `${d.getHours()}:${pad(d.getMinutes())}`;
-  const when = (d) => (sameDay(d, new Date()) ? clock(d) : `${d.getMonth() + 1}/${d.getDate()} ${clock(d)}`);
+  const { lang, locale } = window.I18N;
+  const when = (d) => {
+    const today = sameDay(d, new Date());
+    if (lang === 'ja') return today ? clock(d) : `${d.getMonth() + 1}/${d.getDate()} ${clock(d)}`;
+    const opts = today ? { hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+    return d.toLocaleString(locale, opts);
+  };
 
   const part = (label, w) => {
     const span = document.createElement('span');

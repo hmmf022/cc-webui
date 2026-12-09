@@ -23,6 +23,26 @@ const MESSAGES = {
     'err.noSuchBranch': 'そのブランチはありません',
     'err.noSuchCommit': 'そのコミットはありません',
   },
+  en: {
+    'log.noDefaultDir': 'Working folder does not exist: {dir}',
+    'log.listenFailed': 'Failed to listen: {detail}',
+    'log.defaultDir': 'Default working folder: {dir}',
+    'log.url': 'Open this URL:          {url}',
+
+    'claude.userDenied': 'The user denied this in the browser.',
+    'claude.userInterrupted': 'The user interrupted.',
+    'claude.processEnded': 'The conversation process ended.',
+    'claude.askFailed': 'Denied because the Web UI could not be asked: {detail}',
+
+    'err.cwdNotAbsolute': 'Specify the working folder as an absolute path',
+    'err.noFolder': 'Folder does not exist: {dir}',
+    'err.badSessionId': 'Invalid session_id format',
+    'err.sessionNotFound': 'No conversation found for this session_id',
+    'err.diffTooLarge': 'The diff is too large',
+    'err.gitFailed': 'git {command} failed: {detail}',
+    'err.noSuchBranch': 'No such branch',
+    'err.noSuchCommit': 'No such commit',
+  },
 };
 
 function msg(lang, key, vars = {}) {
@@ -30,14 +50,17 @@ function msg(lang, key, vars = {}) {
   return text.replace(/\{(\w+)\}/g, (m, name) => (name in vars ? String(vars[name]) : m));
 }
 
-// 画面から来たリクエストの言語。
-function langOf() {
-  return 'ja';
+// 画面（public/i18n.js）と同じく、第一候補が日本語なら日本語、それ以外は英語。
+const pick = (tag) => (/^ja\b/i.test(String(tag || '').trim()) ? 'ja' : 'en');
+
+// 画面から来たリクエストの言語。Accept-Language の第一候補で決める。
+function langOf(req) {
+  return pick(String(req.headers['accept-language'] || '').split(',')[0]);
 }
 
 // 起動したターミナルの言語（ログと、ブラウザが関わらない場面で使う）。
 function serverLang() {
-  return 'ja';
+  return pick(process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG);
 }
 
 // 文言を言語に依存しないまま投げ、返すときに言語を選ぶためのエラー。

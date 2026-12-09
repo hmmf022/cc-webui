@@ -418,6 +418,7 @@ const server = http.createServer(async (req, res) => {
     if (!tokenMatches(url.searchParams.get('t'))) return deny(res, 403, 'bad token');
     const session = findSession(url, res);
     if (!session) return;
+    session.lang = langOf(req);
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-store',
@@ -461,6 +462,7 @@ const server = http.createServer(async (req, res) => {
     if (!checkBrowserPost(req, res)) return;
     const session = findSession(url, res);
     if (!session) return;
+    session.lang = langOf(req);
 
     let body;
     try {
@@ -489,6 +491,7 @@ const server = http.createServer(async (req, res) => {
     if (!checkBrowserPost(req, res)) return;
     const session = findSession(url, res);
     if (!session) return;
+    session.lang = langOf(req);
 
     let body;
     try {
@@ -510,6 +513,7 @@ const server = http.createServer(async (req, res) => {
     if (!checkBrowserPost(req, res)) return;
     const session = findSession(url, res);
     if (!session) return;
+    session.lang = langOf(req);
     if (!isRunning(session)) return deny(res, 409, 'claude is not running');
     if (!session.turnActive) return deny(res, 409, 'not responding');
 
