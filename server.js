@@ -67,6 +67,7 @@ const STATIC_FILES = {
   '/markdown.js': ['markdown.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/theme.js': ['theme.js', 'text/javascript; charset=utf-8'],
+  '/auth.js': ['auth.js', 'text/javascript; charset=utf-8'],
   '/limits.js': ['limits.js', 'text/javascript; charset=utf-8'],
   '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/diff': ['diff.html', 'text/html; charset=utf-8'],
@@ -414,6 +415,12 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && url.pathname === '/favicon.ico') {
     res.writeHead(204);
+    return res.end();
+  }
+
+  // 画面が合言葉の食い違い（サーバの再起動）を確かめる。EventSource からは 403 と通信断の区別がつかないため。
+  if (req.method === 'GET' && url.pathname === '/auth-check') {
+    res.writeHead(tokenMatches(req.headers['x-webui-token']) ? 204 : 403, { 'Cache-Control': 'no-store' });
     return res.end();
   }
 

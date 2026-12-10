@@ -7,6 +7,10 @@
       'theme.label': '暗い画面',
       'theme.title': '明るい／暗いを切り替え',
       'conn.lost': 'サーバとの接続が切れました（再接続中）',
+      'auth.title': '合言葉を入れてください',
+      'auth.desc': 'サーバの起動時に表示された URL か、その t= の値を貼り付けてください。合言葉はサーバを起動するたびに変わります。',
+      'auth.submit': '続ける',
+      'auth.wrong': '合言葉が違います',
 
       'limits.fiveHour': '5時間',
       'limits.week': '週',
@@ -170,6 +174,10 @@
       'theme.label': 'Dark mode',
       'theme.title': 'Switch light / dark',
       'conn.lost': 'Disconnected from the server (reconnecting)',
+      'auth.title': 'Enter the access token',
+      'auth.desc': 'Paste the URL printed when the server started, or its t= value. The token changes every time the server starts.',
+      'auth.submit': 'Continue',
+      'auth.wrong': 'Wrong token',
 
       'limits.fiveHour': '5-hour',
       'limits.week': 'Weekly',

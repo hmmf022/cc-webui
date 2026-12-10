@@ -3,7 +3,7 @@
   window.I18N.apply();
   // claude の出力はすべて textContent で入れる。innerHTML を使うと出力中の HTML が実行されるため。
   const params = new URLSearchParams(location.search);
-  const token = params.get('t') || '';
+  const { token } = window.Auth;
   const sessionId = params.get('s') || '';
   const sessionQuery = `s=${encodeURIComponent(sessionId)}`;
   const log = document.getElementById('log');
@@ -14,9 +14,16 @@
   const statusEl = document.getElementById('status');
   const pendingEl = document.getElementById('pending');
   const fileInput = document.getElementById('file-input');
-  // 差分は会話と並べて見るため別のタブで開く。合言葉を引き継ぐので、開いた先から元の画面は触らせない。
+  // 合言葉の入れ直しで他のタブが読み直されても、書きかけの発言が消えないようにする（auth.js）。
+  const draftKey = `draft:${sessionId}`;
+  input.value = sessionStorage.getItem(draftKey) || '';
+  sessionStorage.removeItem(draftKey);
+  window.addEventListener('beforeunload', () => {
+    if (input.value) sessionStorage.setItem(draftKey, input.value);
+  });
+  // 差分は会話と並べて見るため別のタブで開く。開いた先から元の画面は触らせない。
   document.getElementById('open-diff').addEventListener('click', () => {
-    const tab = window.open(`/diff?t=${encodeURIComponent(token)}&s=${encodeURIComponent(sessionId)}`, '_blank', 'noopener');
+    const tab = window.open(`/diff?s=${encodeURIComponent(sessionId)}`, '_blank', 'noopener');
     if (tab) tab.opener = null;
   });
 
@@ -480,6 +487,7 @@
   };
   events.onerror = () => {
     statusEl.textContent = t('conn.lost');
+    window.Auth.watch(events);
   };
 
   // 送る前の添付。サーバの受け取り上限（48MB の JSON）に base64 で収まるよう、合計 30MB までにする。

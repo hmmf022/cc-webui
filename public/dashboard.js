@@ -2,7 +2,7 @@
   const { t } = window.I18N;
   window.I18N.apply();
   // 一覧の題名やフォルダ名は会話由来の文字列なので textContent でだけ入れる。
-  const token = new URLSearchParams(location.search).get('t') || '';
+  const { token } = window.Auth;
   const $ = (id) => document.getElementById(id);
   const tbody = $('sessions');
 
@@ -21,7 +21,7 @@
     return node;
   };
 
-  const chatUrl = (id) => `/chat?t=${encodeURIComponent(token)}&s=${encodeURIComponent(id)}`;
+  const chatUrl = (id) => `/chat?s=${encodeURIComponent(id)}`;
 
   // ポップアップブロックを避けるため、クリック直後に同期で空タブを開いてから URL を入れる。
   const openChat = (id, preopened) => {
@@ -82,6 +82,7 @@
   };
   events.onerror = () => {
     $('status').textContent = t('conn.lost');
+    window.Auth.watch(events);
   };
 
   $('new-form').addEventListener('submit', async (e) => {

@@ -480,3 +480,19 @@ body.commit-list-mode .file-tree { display: none; }
 .peer.peer-out { margin-left: 15%; }
 .peer.peer-out .text { border-left-color: var(--border); border-right: 4px solid var(--info); }
 .peer.peer-out .label { text-align: right; }
+
+/* 合言葉の入力欄（auth.js）。サーバの再起動で合言葉が変わったときに出る。 */
+#auth-dialog {
+  width: min(520px, calc(100vw - 32px));
+  padding: 20px 24px;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+#auth-dialog::backdrop { background: rgb(0 0 0 / 0.4); }
+#auth-dialog h2 { margin: 0 0 8px; font-size: 17px; }
+#auth-dialog p { margin: 0 0 12px; font-size: 14px; }
+#auth-dialog input { width: 100%; padding: 8px; font-family: var(--font-mono); font-size: 13px; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
+#auth-dialog .auth-error { min-height: 1.4em; margin: 6px 0; color: var(--danger); }
+#auth-dialog button { float: right; }

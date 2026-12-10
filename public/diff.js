@@ -4,7 +4,7 @@
   const { t } = window.I18N;
   window.I18N.apply();
   const params = new URLSearchParams(location.search);
-  const token = params.get('t') || '';
+  const { token } = window.Auth;
   const sessionId = params.get('s') || '';
   const $ = (id) => document.getElementById(id);
   const filesEl = $('files');
@@ -703,6 +703,7 @@
   // Claude の応答が終わったら（応答中・許可待ち → それ以外）読み直す。
   let lastStatus = null;
   const events = new EventSource(`/dashboard-events?t=${encodeURIComponent(token)}`);
+  events.addEventListener('error', () => window.Auth.watch(events));
   events.onmessage = (message) => {
     const ev = JSON.parse(message.data);
     if (ev.type !== 'sessions') return;
