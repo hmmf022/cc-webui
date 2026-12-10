@@ -27,6 +27,19 @@
     if (tab) tab.opener = null;
   });
 
+  // ツールの実行と結果は既定で隠す。見たいときだけヘッダのボタンで出す（選択はブラウザに残す）。
+  const toolsButton = document.getElementById('toggle-tools');
+  const showTools = (on) => {
+    document.body.classList.toggle('show-tools', on);
+    toolsButton.setAttribute('aria-pressed', String(on));
+  };
+  showTools(localStorage.getItem('showTools') === '1');
+  toolsButton.addEventListener('click', () => {
+    const on = !document.body.classList.contains('show-tools');
+    localStorage.setItem('showTools', on ? '1' : '0');
+    showTools(on);
+  });
+
   const toolNames = new Map();
   const permissionCards = new Map();
   // カードで拒否した操作は permission_denied も届くため、赤字の重複表示を避ける。

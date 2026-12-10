@@ -19,6 +19,8 @@
       'limits.asOf': '・{time} 時点',
 
       'chat.diff': '差分',
+      'chat.tools': 'ツール',
+      'chat.toolsTitle': 'ツールの実行と結果を表示する',
       'chat.placeholder': 'Ctrl+Enter で送信',
       'chat.send': '送信',
       'chat.stop': '停止',
@@ -186,6 +188,8 @@
       'limits.asOf': '· as of {time}',
 
       'chat.diff': 'Diff',
+      'chat.tools': 'Tools',
+      'chat.toolsTitle': 'Show tool calls and results',
       'chat.placeholder': 'Ctrl+Enter to send',
       'chat.send': 'Send',
       'chat.stop': 'Stop',
