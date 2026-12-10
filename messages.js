@@ -8,8 +8,10 @@ const MESSAGES = {
     'log.listenFailed': '待ち受けに失敗しました: {detail}',
     'log.defaultDir': '既定の作業フォルダ: {dir}',
     'log.url': '開く URL:          {url}',
-    'log.badArg': '引数が正しくありません: {arg}\n使い方: node server.js [作業フォルダ] [-p|--port <番号>]',
+    'log.badArg': '引数が正しくありません: {arg}\n使い方: node server.js [作業フォルダ] [-p|--port <番号>] [--lan [--allow-host <名前>]...]',
     'log.badPort': 'ポート番号が正しくありません: {port}（1〜65535）',
+    'log.allowHostNeedsLan': '--allow-host は --lan と一緒に指定してください',
+    'log.lanWarning': '注意: サーバモードです。LAN と Tailscale の端末から開けます。通信は暗号化されない http なので、信用できないネットワークでは Tailscale 経由で開いてください。',
 
     'claude.userDenied': 'ユーザーがブラウザで拒否しました。',
     'claude.userSkippedQuestions': 'ユーザーは質問に答えませんでした。',
@@ -35,8 +37,10 @@ const MESSAGES = {
     'log.listenFailed': 'Failed to listen: {detail}',
     'log.defaultDir': 'Default working folder: {dir}',
     'log.url': 'Open this URL:          {url}',
-    'log.badArg': 'Invalid argument: {arg}\nUsage: node server.js [working folder] [-p|--port <number>]',
+    'log.badArg': 'Invalid argument: {arg}\nUsage: node server.js [working folder] [-p|--port <number>] [--lan [--allow-host <name>]...]',
     'log.badPort': 'Invalid port number: {port} (1-65535)',
+    'log.allowHostNeedsLan': '--allow-host requires --lan',
+    'log.lanWarning': 'Warning: server mode. Devices on the LAN and Tailscale can open this UI. Traffic is unencrypted http; on untrusted networks, open it through Tailscale.',
 
     'claude.userDenied': 'The user denied this in the browser.',
     'claude.userSkippedQuestions': 'The user chose not to answer the questions.',

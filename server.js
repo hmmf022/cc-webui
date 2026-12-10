@@ -4,6 +4,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const crypto = require('crypto');
 const readline = require('readline');
 const { spawn } = require('child_process');
@@ -12,16 +13,22 @@ const { msg, langOf, serverLang } = require('./messages');
 const gitDiff = require('./git-diff');
 const attachments = require('./attachments');
 
-// node server.js [作業フォルダ] [-p|--port <番号>]。ポートは引数、環境変数 PORT、8787 の順に採る。
+// node server.js [作業フォルダ] [-p|--port <番号>] [--lan [--allow-host <名前>]...]。
+// ポートは引数、環境変数 PORT、8787 の順に採る。
 function parseArgs(argv) {
-  const args = { dir: null, port: null };
+  const args = { dir: null, port: null, lan: false, allowHosts: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '-p' || a === '--port') {
+    if (a === '-p' || a === '--port' || a === '--allow-host') {
       if (i + 1 >= argv.length) return { error: a };
-      args.port = argv[++i];
+      if (a === '--allow-host') args.allowHosts.push(argv[++i]);
+      else args.port = argv[++i];
     } else if (a.startsWith('--port=')) {
       args.port = a.slice('--port='.length);
+    } else if (a.startsWith('--allow-host=')) {
+      args.allowHosts.push(a.slice('--allow-host='.length));
+    } else if (a === '--lan') {
+      args.lan = true;
     } else if (a.startsWith('-') || args.dir !== null) {
       return { error: a };
     } else {
@@ -43,6 +50,12 @@ if (!/^\d{1,5}$/.test(PORT_TEXT) || Number(PORT_TEXT) < 1 || Number(PORT_TEXT) >
   exitWith('log.badPort', { port: PORT_TEXT });
 }
 const PORT = Number(PORT_TEXT);
+const LAN = ARGS.lan;
+for (const name of ARGS.allowHosts) {
+  if (!LAN) exitWith('log.allowHostNeedsLan');
+  if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(name)) exitWith('log.badArg', { arg: name });
+}
+const ALLOWED_NAMES = new Set(['localhost', '127.0.0.1', ...ARGS.allowHosts.map((n) => n.toLowerCase())]);
 const DEFAULT_DIR = path.resolve(ARGS.dir || process.cwd());
 const TOKEN = crypto.randomBytes(24).toString('hex');
 // 報告の HTML を iframe で見せるための、ファイル読み取り専用の合言葉。iframe の URL は報告内のスクリプトから
@@ -56,11 +69,36 @@ const CLEAR_COMMAND = /^\s*\/(clear|reset|new)(\s|$)/;
 const UNAVAILABLE_COMMAND = /^\s*\/(help|status)(\s|$)/;
 const IDLE_STOP_MS = Number(process.env.WEBUI_IDLE_STOP_SECONDS || 600) * 1000;
 
-// 0.0.0.0 にしない。外に出さない前提のため loopback だけで待ち受ける。
-const HOST = '127.0.0.1';
-// DNS リバインディング対策のため、Host の名前は loopback に限る。ポートは問わない。
-// SSH のポート転送では、手元で選んだポートが Host に入るため。
-const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1)(:\d{1,5})?$/;
+// 手元モードは loopback だけで待ち受ける。--lan（サーバモード）のときだけ全アドレスで待ち受け、
+// 開発サーバに入れて LAN や Tailscale の端末から開けるようにする。
+const HOST = LAN ? '0.0.0.0' : '127.0.0.1';
+
+// このマシンの IPv4 アドレス。Tailscale を後から起動してもアドレスが拾えるよう、毎回読む。
+function localAddresses() {
+  return Object.values(os.networkInterfaces()).flat()
+    .filter((i) => i && i.family === 'IPv4' && !i.internal)
+    .map((i) => i.address);
+}
+
+// DNS リバインディング対策のため、Host の名前は決まったものに限る。ポートは問わない
+// （SSH のポート転送では手元で選んだポートが Host に入るため）。サーバモードではこのマシンの
+// アドレスと --allow-host の名前も通す。
+function hostAllowed(host) {
+  const m = /^([a-z0-9.-]+)(:\d{1,5})?$/i.exec(host || '');
+  if (!m) return false;
+  const name = m[1].toLowerCase();
+  return ALLOWED_NAMES.has(name) || (LAN && localAddresses().includes(name));
+}
+
+// サーバモードで受け付ける接続元。loopback・プライベートアドレス・Tailscale（100.64.0.0/10）だけにし、
+// グローバルなアドレスを持つネットワーク（公衆 Wi-Fi 等）にいても外からは使わせない。
+function remoteAllowed(address) {
+  const m = /^(?:::ffff:)?(\d+)\.(\d+)\.\d+\.\d+$/.exec(address || '');
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+    || (a === 100 && b >= 64 && b <= 127);
+}
 
 const STATIC_FILES = {
   '/': ['dashboard.html', 'text/html; charset=utf-8'],
@@ -398,7 +436,8 @@ function findSession(url, res) {
 
 const server = http.createServer(async (req, res) => {
   // DNS リバインディング対策。攻撃者ドメインを 127.0.0.1 に向けられても Host が一致しない。
-  if (!LOOPBACK_HOST.test(req.headers.host || '')) return deny(res, 403, 'bad host');
+  if (!hostAllowed(req.headers.host)) return deny(res, 403, 'bad host');
+  if (LAN && !remoteAllowed(req.socket.remoteAddress)) return deny(res, 403, 'bad remote');
 
   const url = new URL(req.url, `http://${req.headers.host}`);
 
@@ -745,6 +784,15 @@ for (const meta of store.loadAllMeta()) {
 server.listen(PORT, HOST, () => {
   console.log(msg(serverLang(), 'log.defaultDir', { dir: DEFAULT_DIR }));
   console.log(msg(serverLang(), 'log.url', { url: `http://localhost:${PORT}/?t=${TOKEN}` }));
+  if (LAN) {
+    for (const address of localAddresses()) {
+      console.log(msg(serverLang(), 'log.url', { url: `http://${address}:${PORT}/?t=${TOKEN}` }));
+    }
+    for (const name of ARGS.allowHosts) {
+      console.log(msg(serverLang(), 'log.url', { url: `http://${name}:${PORT}/?t=${TOKEN}` }));
+    }
+    console.log(msg(serverLang(), 'log.lanWarning'));
+  }
 });
 
 // 先に process.exit すると claude の終了を見届けられないため、全会話の終了を待ってから抜ける。
