@@ -51,11 +51,13 @@ node server.js /path/to/project
 
 作業フォルダを省略すると、`node server.js` を実行したフォルダが既定になります。
 
+ポートは `-p 9000`（`--port 9000`）で変えられます。環境変数 `PORT` より優先します。
+
 ## 設定（環境変数）
 
 | 変数 | 既定値 | 内容 |
 |---|---|---|
-| `PORT` | `8787` | 待ち受けるポート |
+| `PORT` | `8787` | 待ち受けるポート。`-p` を指定したときはそちらを使う |
 | `WEBUI_IDLE_STOP_SECONDS` | `600` | タブを閉じて使われていない会話の `claude` を止めるまでの秒数。止めても次の発言で再開する |
 | `WEBUI_DATA_DIR` | `~/.local/share/cc-webui/sessions` | この画面だけの記録（下記）を置く場所 |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code の設定フォルダ。会話の保存ファイルをここの `projects/` から読む |

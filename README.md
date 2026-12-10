@@ -53,11 +53,13 @@ Open that URL in your browser to get the dashboard.
 
 If the working folder is omitted, the folder where you ran `node server.js` becomes the default.
 
+Change the port with `-p 9000` (`--port 9000`). It takes precedence over the `PORT` environment variable.
+
 ## Configuration (environment variables)
 
 | Variable | Default | Description |
 |---|---|---|
-| `PORT` | `8787` | Port to listen on |
+| `PORT` | `8787` | Port to listen on. `-p` takes precedence |
 | `WEBUI_IDLE_STOP_SECONDS` | `600` | Seconds before the `claude` process of a conversation with no open tab is stopped. It resumes on the next message |
 | `WEBUI_DATA_DIR` | `~/.local/share/cc-webui/sessions` | Where this UI's own records (see below) are stored |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's config folder. Conversation files are read from its `projects/` |
