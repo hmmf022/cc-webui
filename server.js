@@ -10,6 +10,7 @@ const { spawn } = require('child_process');
 const store = require('./store');
 const { msg, langOf, serverLang } = require('./messages');
 const gitDiff = require('./git-diff');
+const attachments = require('./attachments');
 
 const PORT = Number(process.env.PORT || 8787);
 const DEFAULT_DIR = path.resolve(process.argv[2] || process.cwd());
@@ -372,7 +373,8 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       'Content-Type': type,
       // claude の出力に HTML が混ざっても実行されないよう、外部読み込みとインラインスクリプトを禁止する。
-      'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      // blob: は送る前の添付のサムネイル用。blob の URL はこの画面のスクリプトしか作れない。
+      'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Cache-Control': 'no-store',
@@ -506,23 +508,33 @@ const server = http.createServer(async (req, res) => {
     session.lang = langOf(req);
 
     let body;
+    let files;
     try {
-      body = await readJsonBody(req, 1024 * 1024);
+      // 添付は base64 で届く。画面側で合計 30MB までに抑えている。
+      body = await readJsonBody(req, 48 * 1024 * 1024);
+      files = attachments.parse(body.attachments);
     } catch (e) {
       return deny(res, 400, 'bad body');
     }
     const text = typeof body.text === 'string' ? body.text : '';
-    if (text.trim() === '') return deny(res, 400, 'empty');
+    if (text.trim() === '' && files.length === 0) return deny(res, 400, 'empty');
+    let saved;
+    try {
+      saved = attachments.save(session.cwd, files);
+    } catch (e) {
+      return deny(res, 500, `could not save attachments: ${e.message}`);
+    }
 
     // 止めた会話・異常終了した会話・保存から読み込んだ会話は、発言したときに起こす。
     if (!isRunning(session)) startProcess(session);
     if (!session.meta.title) {
-      touchMeta(session, { title: text.trim().split('\n')[0].slice(0, 80) });
+      touchMeta(session, { title: (text.trim().split('\n')[0] || saved[0].name).slice(0, 80) });
       notifyDashboard();
     }
-    const message = { type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } };
+    const content = attachments.buildContent(text, saved, claudeLang(session));
+    const message = { type: 'user', message: { role: 'user', content } };
     // claude の stdout には自分の発言が出てこないため、画面表示用に自分で流す。
-    broadcast(session, { type: 'webui_user', text });
+    broadcast(session, { type: 'webui_user', text, attachments: saved.map((a) => ({ path: a.path, name: a.name, kind: a.kind })) });
     session.proc.stdin.write(JSON.stringify(message) + '\n');
     res.writeHead(204);
     return res.end();

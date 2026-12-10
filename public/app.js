@@ -12,6 +12,8 @@
   const sendButton = document.getElementById('send');
   const cwdEl = document.getElementById('cwd');
   const statusEl = document.getElementById('status');
+  const pendingEl = document.getElementById('pending');
+  const fileInput = document.getElementById('file-input');
   // 差分は会話と並べて見るため別のタブで開く。合言葉を引き継ぐので、開いた先から元の画面は触らせない。
   document.getElementById('open-diff').addEventListener('click', () => {
     const tab = window.open(`/diff?t=${encodeURIComponent(token)}&s=${encodeURIComponent(sessionId)}`, '_blank', 'noopener');
@@ -69,6 +71,29 @@
     frameWrap.appendChild(frame);
     card.appendChild(frameWrap);
     return card;
+  };
+
+  // 発言に添えたファイル。作業フォルダの .cc-webui/uploads/ にあるので、ファイル配信から出す。
+  const attachmentList = (list) => {
+    const box = el('div', 'attachments');
+    for (const a of list) {
+      const link = el('a', `attachment ${a.kind === 'image' ? 'image' : 'file'}`);
+      link.href = fileUrl(a.path);
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.title = a.path;
+      if (a.kind === 'image') {
+        const img = document.createElement('img');
+        img.src = link.href;
+        img.alt = a.name;
+        img.loading = 'lazy';
+        link.appendChild(img);
+      } else {
+        link.textContent = `📄 ${a.name}`;
+      }
+      box.appendChild(link);
+    }
+    return box;
   };
 
   // 返答中の `xxx.html` を押すと、その返答の直後に埋め込む。
@@ -300,9 +325,11 @@
       append(el('div', 'entry error-line', text));
     },
     webui_user(ev) {
-      if (!sessionTitle) sessionTitle = ev.text.trim().split('\n')[0].slice(0, 80);
+      const files = Array.isArray(ev.attachments) ? ev.attachments : [];
+      if (!sessionTitle) sessionTitle = (ev.text.trim().split('\n')[0] || (files[0] ? files[0].name : '')).slice(0, 80);
       const wrap = entry('user', t('chat.you'));
-      wrap.appendChild(el('div', 'text', ev.text));
+      if (ev.text.trim() !== '') wrap.appendChild(el('div', 'text', ev.text));
+      if (files.length) wrap.appendChild(attachmentList(files));
       append(wrap);
       setBusy(true);
     },
@@ -455,17 +482,79 @@
     statusEl.textContent = t('conn.lost');
   };
 
+  // 送る前の添付。サーバの受け取り上限（48MB の JSON）に base64 で収まるよう、合計 30MB までにする。
+  const MAX_ATTACH_BYTES = 30 * 1024 * 1024;
+  const MAX_ATTACH_FILES = 20;
+  let pending = [];
+  const renderPending = () => {
+    pendingEl.replaceChildren();
+    pendingEl.hidden = pending.length === 0;
+    for (const p of pending) {
+      const item = el('div', 'pending-item');
+      if (p.file.type.startsWith('image/')) {
+        const img = document.createElement('img');
+        img.src = p.url;
+        img.alt = p.file.name;
+        item.appendChild(img);
+      }
+      item.appendChild(el('span', 'pending-name', p.file.name));
+      const remove = el('button', 'plain pending-remove', '×');
+      remove.type = 'button';
+      remove.title = t('chat.attachRemove');
+      remove.setAttribute('aria-label', t('chat.attachRemove'));
+      remove.addEventListener('click', () => {
+        URL.revokeObjectURL(p.url);
+        pending = pending.filter((x) => x !== p);
+        renderPending();
+      });
+      item.appendChild(remove);
+      pendingEl.appendChild(item);
+    }
+  };
+  const addFiles = (files) => {
+    for (const file of files) {
+      if (pending.length >= MAX_ATTACH_FILES) {
+        append(el('div', 'entry error-line', t('chat.attachTooMany', { max: MAX_ATTACH_FILES })));
+        break;
+      }
+      if (pending.reduce((n, p) => n + p.file.size, 0) + file.size > MAX_ATTACH_BYTES) {
+        append(el('div', 'entry error-line', t('chat.attachTooLarge', { max: MAX_ATTACH_BYTES / 1024 / 1024 })));
+        break;
+      }
+      pending.push({ file, url: URL.createObjectURL(file) });
+    }
+    renderPending();
+  };
+  const toBase64 = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+
   const send = async () => {
     const text = input.value;
-    if (busy || text.trim() === '') return;
+    if (busy || (text.trim() === '' && pending.length === 0)) return;
     setBusy(true);
-    const res = await fetch(`/send?${sessionQuery}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-WebUI-Token': token },
-      body: JSON.stringify({ text }),
-    });
+    const sending = pending;
+    let res;
+    try {
+      const files = await Promise.all(sending.map(async (p) => ({ name: p.file.name, data: await toBase64(p.file) })));
+      res = await fetch(`/send?${sessionQuery}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-WebUI-Token': token },
+        body: JSON.stringify({ text, attachments: files }),
+      });
+    } catch (e) {
+      setBusy(false);
+      append(el('div', 'entry error-line', t('chat.sendFailed', { detail: e.message })));
+      return;
+    }
     if (res.ok) {
       input.value = '';
+      for (const p of sending) URL.revokeObjectURL(p.url);
+      pending = pending.filter((p) => !sending.includes(p));
+      renderPending();
     } else {
       setBusy(false);
       append(el('div', 'entry error-line', t('chat.sendFailed', { detail: `${res.status} ${await res.text()}` })));
@@ -496,6 +585,27 @@
       e.preventDefault();
       interrupt();
     }
+  });
+  document.getElementById('attach').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    addFiles([...fileInput.files]);
+    fileInput.value = '';
+  });
+  input.addEventListener('paste', (e) => {
+    const files = e.clipboardData ? [...e.clipboardData.files] : [];
+    // Excel などからのコピーは文字と一緒に画像も入るため、文字があるときは文字として貼る。
+    if (files.length === 0 || e.clipboardData.getData('text/plain') !== '') return;
+    e.preventDefault();
+    addFiles(files);
+  });
+  // 画面のどこに落としても添付にする（既定ではブラウザがファイルを開いて画面を離れる）。
+  document.addEventListener('dragover', (e) => {
+    if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault();
+  });
+  document.addEventListener('drop', (e) => {
+    if (!e.dataTransfer || e.dataTransfer.files.length === 0) return;
+    e.preventDefault();
+    addFiles([...e.dataTransfer.files]);
   });
   input.addEventListener('keydown', (e) => {
     // IME 変換確定の Enter で送信しないよう、Ctrl/Cmd+Enter のみ送信にする。

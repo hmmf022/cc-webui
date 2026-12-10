@@ -5,6 +5,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const attachments = require('./attachments');
 
 const DATA_DIR = path.resolve(process.env.WEBUI_DATA_DIR || path.join(os.homedir(), '.local', 'share', 'cc-webui', 'sessions'));
 const CLAUDE_PROJECTS_DIR = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
@@ -136,7 +137,7 @@ function detectFolderCandidates(id) {
   let title = '';
   try {
     const first = transcriptToEvents(file).find((ev) => ev.type === 'webui_user');
-    if (first) title = first.text.trim().split('\n')[0].slice(0, 80);
+    if (first) title = (first.text.trim().split('\n')[0] || (first.attachments ? first.attachments[0].name : '')).slice(0, 80);
   } catch (e) {
     title = '';
   }
@@ -145,9 +146,10 @@ function detectFolderCandidates(id) {
 
 // <task-notification> や <command-name>、[Request interrupted by user] などは Claude Code が差し込む行で、
 // 本人の発言ではない。中断は画面側の記録（中断しました）で表す。
+// [Image: source: …] は、発言に入れた画像の控えの場所を claude が書き足す行（添付は別に出す）。
 const isInjectedText = (text) => {
   const t = text.trimStart();
-  return t.startsWith('<') || t.startsWith('[Request interrupted');
+  return t.startsWith('<') || t.startsWith('[Request interrupted') || t.startsWith('[Image: source:');
 };
 
 // Claude Code 内部ファイルの行を、画面が受け取る stream-json と同じ形のイベントに変換する。
@@ -213,7 +215,10 @@ function transcriptToEvents(file) {
       if (!isInjectedText(content)) events.push({ type: 'webui_user', text: content, ts });
     } else if (Array.isArray(content)) {
       const texts = content.filter((b) => b.type === 'text' && !isInjectedText(b.text)).map((b) => b.text);
-      if (texts.length) events.push({ type: 'webui_user', text: texts.join('\n'), ts });
+      const files = content.filter((b) => b.type === 'text').flatMap((b) => attachments.parseNote(b.text) || []);
+      if (texts.length || files.length) {
+        events.push({ type: 'webui_user', text: texts.join('\n'), ...(files.length ? { attachments: files } : {}), ts });
+      }
       const results = content.filter((b) => b.type === 'tool_result');
       if (results.length) events.push({ type: 'user', message: { content: results }, ts });
     }

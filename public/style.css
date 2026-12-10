@@ -139,6 +139,43 @@ textarea, input[type="text"] {
   font: inherit;
 }
 textarea { flex: 1; resize: vertical; }
+#attach { padding: 0 12px; font-size: 18px; }
+#pending {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  max-width: calc(var(--column) + 40px);
+  margin: 0 auto;
+  padding: 8px 20px 0;
+}
+#pending[hidden] { display: none; }
+.pending-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px 4px 4px 8px;
+  font-size: 13px;
+}
+.pending-item img { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; }
+.pending-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pending button.pending-remove { padding: 0 8px; line-height: 1.6; }
+.attachments { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.attachment.image img { display: block; max-width: 240px; max-height: 180px; border-radius: 10px; border: 1px solid var(--border); }
+.attachment.file {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px 10px;
+  font-size: 13px;
+  color: var(--fg);
+  text-decoration: none;
+}
+.attachment.file:hover { border-color: var(--accent); color: var(--accent); }
 textarea:focus, input[type="text"]:focus { outline: none; border-color: var(--accent); }
 button {
   background: var(--accent);

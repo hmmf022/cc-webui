@@ -21,7 +21,10 @@
     </button>
   </header>
   <main id="log"></main>
+  <div id="pending" hidden></div>
   <form id="form">
+    <button id="attach" type="button" class="plain" data-i18n-title="chat.attach" data-i18n-aria-label="chat.attach">📎</button>
+    <input id="file-input" type="file" multiple hidden>
     <textarea id="input" rows="3" data-i18n-placeholder="chat.placeholder"></textarea>
     <button id="send" type="submit" data-i18n="chat.send"></button>
   </form>
