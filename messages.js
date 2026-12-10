@@ -27,6 +27,8 @@ const MESSAGES = {
     'err.gitFailed': 'git {command} に失敗しました: {detail}',
     'err.noSuchBranch': 'そのブランチはありません',
     'err.noSuchCommit': 'そのコミットはありません',
+    'err.clearNotSupported': 'この画面では /clear は使えません。ダッシュボードで新しい会話を作ってください',
+    'err.commandNotAvailable': 'この画面では {command} は使えません',
   },
   en: {
     'log.noDefaultDir': 'Working folder does not exist: {dir}',
@@ -52,6 +54,8 @@ const MESSAGES = {
     'err.gitFailed': 'git {command} failed: {detail}',
     'err.noSuchBranch': 'No such branch',
     'err.noSuchCommit': 'No such commit',
+    'err.clearNotSupported': '/clear is not supported in this UI. Start a new conversation from the dashboard',
+    'err.commandNotAvailable': '{command} is not available in this UI',
   },
 };
 

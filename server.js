@@ -51,6 +51,9 @@ const FILE_TOKEN = crypto.randomBytes(24).toString('hex');
 // permission-mcp.js 専用。ブラウザ用と分け、ブラウザ側から許可の問い合わせを偽装できないようにする。
 const INTERNAL_TOKEN = crypto.randomBytes(24).toString('hex');
 const PUBLIC_DIR = path.join(__dirname, 'public');
+// /send で断るコマンド。/clear 系は claude の会話 ID を変える。/help・/status は claude -p では使えない。
+const CLEAR_COMMAND = /^\s*\/(clear|reset|new)(\s|$)/;
+const UNAVAILABLE_COMMAND = /^\s*\/(help|status)(\s|$)/;
 const IDLE_STOP_MS = Number(process.env.WEBUI_IDLE_STOP_SECONDS || 600) * 1000;
 
 // 0.0.0.0 にしない。外に出さない前提のため loopback だけで待ち受ける。
@@ -555,6 +558,11 @@ const server = http.createServer(async (req, res) => {
     }
     const text = typeof body.text === 'string' ? body.text : '';
     if (text.trim() === '' && files.length === 0) return deny(res, 400, 'empty');
+    // /clear（別名 /reset・/new）は claude 側の会話 ID を変える。この画面は ID が変わらない前提で記録を読むため、
+    // 送ると以後のやり取りが読み直しで消え、再開すると /clear 前の会話に戻る。新しい会話を作ってもらう。
+    if (CLEAR_COMMAND.test(text)) return deny(res, 400, msg(langOf(req), 'err.clearNotSupported'));
+    const unavailable = UNAVAILABLE_COMMAND.exec(text);
+    if (unavailable) return deny(res, 400, msg(langOf(req), 'err.commandNotAvailable', { command: `/${unavailable[1]}` }));
     let saved;
     try {
       saved = attachments.save(session.cwd, files);
