@@ -277,7 +277,8 @@ async function commits(cwd, requestedBase) {
   if (!info.isRepo) return { isRepo: false };
   const range = await resolveRange(info, requestedBase);
   let list = [];
-  if (COMMIT_ID.test(range.mergeBase)) {
+  // コミットが1つもないとき、分岐点は空ツリー（40 桁）になるが、HEAD が無いので log は失敗する。
+  if (info.hasHead && COMMIT_ID.test(range.mergeBase)) {
     const out = await gitOk(info.root, ['log', '--reverse', '--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%b%x1e', `${range.mergeBase}..HEAD`]);
     list = out.split('\x1e').map((r) => r.replace(/^\n/, '')).filter(Boolean).map((r) => {
       const [id, short, author, date, subject, body] = r.split('\x1f');
