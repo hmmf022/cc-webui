@@ -43,7 +43,7 @@ The URL to open is printed on startup:
 開く URL:          http://localhost:8787/?t=...
 ```
 
-Open that URL in your browser to get the dashboard.
+Open that URL in your browser to get the dashboard. The token (`?t=`) is saved in the browser, so afterwards `http://localhost:8787/` alone is enough. When the server restarts the token changes and a prompt appears; paste the newly printed URL there.
 
 - **New conversation**: Enter a working folder (absolute path) and press 新しい会話. The conversation opens in a new tab
 - **Add a terminal conversation**: Enter the `session_id` of a `claude` session and press 追加
@@ -84,7 +84,7 @@ Attachments are saved in the conversation's working folder, under `.cc-webui/upl
 It is meant for a single user on their own machine.
 
 - Listens on `127.0.0.1` only
-- Requires a token generated at each startup (`?t=` in the URL)
+- Requires a token generated at each startup (`?t=` in the URL). The browser keeps it in localStorage
 - POST requests are checked by Origin; the Host header is also checked (against DNS rebinding)
 - The pages use a CSP that blocks scripts and connections other than this server, and are built with `textContent` only (no `innerHTML`)
 - Embedded HTML reports are shown in a sandbox. Their scripts run, but cannot touch this UI, cookies, storage or the API. Only files inside the conversation's working folder are served
