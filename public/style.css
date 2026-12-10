@@ -498,3 +498,9 @@ body.commit-list-mode .file-tree { display: none; }
 #auth-dialog input { width: 100%; padding: 8px; font-family: var(--font-mono); font-size: 13px; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
 #auth-dialog .auth-error { min-height: 1.4em; margin: 6px 0; color: var(--danger); }
 #auth-dialog button { float: right; }
+
+/* 応答中の印（app.js の activity）。会話の末尾に出す。 */
+.activity { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; color: var(--muted); font-size: 13px; }
+.activity-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spinner { flex-shrink: 0; width: 12px; height: 12px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }

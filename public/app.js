@@ -140,9 +140,16 @@
     return node;
   };
 
+  // 応答中の印（スピナーと実行中のツール）。ツールの行を隠していても動いていると分かるよう、会話の末尾に置く。
+  const activity = el('div', 'activity');
+  const activityText = el('span', 'activity-text');
+  activity.append(el('span', 'spinner'), activityText);
+  let currentTool = '';
+
+  // 応答中の印が出ていれば、その手前に足す（印を常に末尾に保つ）。
   const append = (node) => {
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
-    log.appendChild(node);
+    log.insertBefore(node, activity.parentNode === log ? activity : null);
     if (nearBottom) log.scrollTop = log.scrollHeight;
   };
 
@@ -172,10 +179,27 @@
     // 別のタブで作業していても、タブの題名で許可待ち・応答中に気づけるようにする。
     const prefix = onlyQuestions ? t('chat.titleQuestion') : permissionCards.size > 0 ? t('chat.titlePermission') : busy ? t('chat.titleResponding') : '';
     document.title = `${prefix}${sessionTitle || t('chat.newTitle')} - Claude Code`;
+    renderActivity();
+  };
+
+  // 許可・質問の回答待ちは Claude が止まっているので出さない（カードの方を見てもらう）。
+  function renderActivity() {
+    if (!busy || permissionCards.size > 0) {
+      activity.remove();
+      return;
+    }
+    activityText.textContent = currentTool ? t('chat.activityTool', { tool: currentTool }) : t('chat.activity');
+    if (activity.parentNode !== log) append(activity);
+  }
+
+  const setTool = (summary) => {
+    currentTool = summary;
+    renderActivity();
   };
 
   const setBusy = (value) => {
     busy = value;
+    if (!busy) currentTool = '';
     updateStatus();
   };
 
@@ -443,6 +467,7 @@
           const wrap = entry('tool');
           wrap.appendChild(collapsible(`${summarizeInput(block.name, block.input)}`, JSON.stringify(block.input, null, 2)));
           append(wrap);
+          setTool(summarizeInput(block.name, block.input));
         }
       }
     },
@@ -455,6 +480,7 @@
         const wrap = entry('tool');
         wrap.appendChild(collapsible(label, toolResultText(block.content), block.is_error));
         append(wrap);
+        setTool('');
         const htmlPath = pendingHtmlWrites.get(block.tool_use_id);
         if (htmlPath) {
           pendingHtmlWrites.delete(block.tool_use_id);
