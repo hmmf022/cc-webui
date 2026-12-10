@@ -9,6 +9,7 @@ The UI is shown in English or Japanese, following your browser's language settin
 ## Features
 
 - **Chat**: Replies are rendered as Markdown. Tool calls and their results are shown collapsed
+- **Attachments**: Paste an image into the input box (Ctrl+V), drop files onto the page, or choose them with the 📎 button. Images and PDFs are included in the message itself, so Claude sees them without reading a file; other files (Excel, etc.) are passed as paths for Claude to open. Every attachment is also saved in the working folder's `.cc-webui/uploads/`, so it can be handed to another session or looked at again later
 - **Approve in the browser**: Runs in auto mode and shows a permission card only for actions that need confirmation. Answer with Allow / Deny
 - **Questions and plans**: When Claude asks a question (AskUserQuestion), pick from the choices or type your own answer. A plan from plan mode is shown formatted; approve it, or send it back with what should change
 - **Messages between sessions**: When sessions talk to each other with SendMessage (for example, a planner and an implementer), messages received are shown as "From <session>" and messages sent as "→ To <session>", with the full text. Note that in auto mode, Claude Code may block a reply to another session unless you have told that session it may reply
@@ -47,6 +48,7 @@ Open that URL in your browser to get the dashboard.
 - **New conversation**: Enter a working folder (absolute path) and press 新しい会話. The conversation opens in a new tab
 - **Add a terminal conversation**: Enter the `session_id` of a `claude` session and press 追加
 - **Send**: Ctrl+Enter
+- **Attach**: Ctrl+V in the input box, drop onto the page, or 📎 (up to 20 files, 30 MB in total)
 - **Stop**: Esc or 停止
 
 If the working folder is omitted, the folder where you ran `node server.js` becomes the default.
@@ -72,6 +74,8 @@ This UI only stores what Claude Code's files do not contain:
 - Interruption and stop markers
 
 Folders are created with mode `700` and files with `600`.
+
+Attachments are saved in the conversation's working folder, under `.cc-webui/uploads/`. A `.cc-webui/.gitignore` containing `*` is created there, so they do not show up in `git status` or commits; the repository's own `.gitignore` and `.git/info/exclude` are not changed. They are not deleted automatically; delete the `.cc-webui` folder when you no longer need them.
 
 ## Security design
 
