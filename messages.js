@@ -8,6 +8,8 @@ const MESSAGES = {
     'log.listenFailed': '待ち受けに失敗しました: {detail}',
     'log.defaultDir': '既定の作業フォルダ: {dir}',
     'log.url': '開く URL:          {url}',
+    'log.badArg': '引数が正しくありません: {arg}\n使い方: node server.js [作業フォルダ] [-p|--port <番号>]',
+    'log.badPort': 'ポート番号が正しくありません: {port}（1〜65535）',
 
     'claude.userDenied': 'ユーザーがブラウザで拒否しました。',
     'claude.userSkippedQuestions': 'ユーザーは質問に答えませんでした。',
@@ -31,6 +33,8 @@ const MESSAGES = {
     'log.listenFailed': 'Failed to listen: {detail}',
     'log.defaultDir': 'Default working folder: {dir}',
     'log.url': 'Open this URL:          {url}',
+    'log.badArg': 'Invalid argument: {arg}\nUsage: node server.js [working folder] [-p|--port <number>]',
+    'log.badPort': 'Invalid port number: {port} (1-65535)',
 
     'claude.userDenied': 'The user denied this in the browser.',
     'claude.userSkippedQuestions': 'The user chose not to answer the questions.',

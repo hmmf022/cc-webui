@@ -12,8 +12,38 @@ const { msg, langOf, serverLang } = require('./messages');
 const gitDiff = require('./git-diff');
 const attachments = require('./attachments');
 
-const PORT = Number(process.env.PORT || 8787);
-const DEFAULT_DIR = path.resolve(process.argv[2] || process.cwd());
+// node server.js [作業フォルダ] [-p|--port <番号>]。ポートは引数、環境変数 PORT、8787 の順に採る。
+function parseArgs(argv) {
+  const args = { dir: null, port: null };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '-p' || a === '--port') {
+      if (i + 1 >= argv.length) return { error: a };
+      args.port = argv[++i];
+    } else if (a.startsWith('--port=')) {
+      args.port = a.slice('--port='.length);
+    } else if (a.startsWith('-') || args.dir !== null) {
+      return { error: a };
+    } else {
+      args.dir = a;
+    }
+  }
+  return args;
+}
+
+function exitWith(key, params) {
+  console.error(msg(serverLang(), key, params));
+  process.exit(1);
+}
+
+const ARGS = parseArgs(process.argv.slice(2));
+if (ARGS.error) exitWith('log.badArg', { arg: ARGS.error });
+const PORT_TEXT = String(ARGS.port ?? process.env.PORT ?? 8787);
+if (!/^\d{1,5}$/.test(PORT_TEXT) || Number(PORT_TEXT) < 1 || Number(PORT_TEXT) > 65535) {
+  exitWith('log.badPort', { port: PORT_TEXT });
+}
+const PORT = Number(PORT_TEXT);
+const DEFAULT_DIR = path.resolve(ARGS.dir || process.cwd());
 const TOKEN = crypto.randomBytes(24).toString('hex');
 // 報告の HTML を iframe で見せるための、ファイル読み取り専用の合言葉。iframe の URL は報告内のスクリプトから
 // 読めるため、送信や許可の操作ができる TOKEN とは分けておく。
@@ -25,8 +55,9 @@ const IDLE_STOP_MS = Number(process.env.WEBUI_IDLE_STOP_SECONDS || 600) * 1000;
 
 // 0.0.0.0 にしない。外に出さない前提のため loopback だけで待ち受ける。
 const HOST = '127.0.0.1';
-const ALLOWED_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
-const ALLOWED_ORIGINS = new Set([...ALLOWED_HOSTS].map((h) => `http://${h}`));
+// DNS リバインディング対策のため、Host の名前は loopback に限る。ポートは問わない。
+// SSH のポート転送では、手元で選んだポートが Host に入るため。
+const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1)(:\d{1,5})?$/;
 
 const STATIC_FILES = {
   '/': ['dashboard.html', 'text/html; charset=utf-8'],
@@ -44,10 +75,7 @@ const STATIC_FILES = {
 
 const { isDirectory } = store;
 
-if (!isDirectory(DEFAULT_DIR)) {
-  console.error(msg(serverLang(), 'log.noDefaultDir', { dir: DEFAULT_DIR }));
-  process.exit(1);
-}
+if (!isDirectory(DEFAULT_DIR)) exitWith('log.noDefaultDir', { dir: DEFAULT_DIR });
 
 // 会話 ID は claude の session_id と同じ値。新しい会話は --session-id で ID を先に決めて起動し、
 // 止めた会話は --resume で起こし直す（どちらも ID は変わらないことを実機で確認済み）。
@@ -344,8 +372,10 @@ function readJsonBody(req, limit) {
 }
 
 // ブラウザからの操作系リクエストの共通検査。他サイトのページからの送信（CSRF）を Origin と合言葉で弾く。
+// Host のポートは問わないため、Origin は Host との一致で見る。手元の別ポートで動く開発サーバの画面からの送信は、
+// Origin のポートが違うので弾かれる。
 function checkBrowserPost(req, res) {
-  if (!ALLOWED_ORIGINS.has(req.headers.origin || '')) {
+  if (req.headers.origin !== `http://${req.headers.host}`) {
     deny(res, 403, 'bad origin');
     return false;
   }
@@ -364,7 +394,7 @@ function findSession(url, res) {
 
 const server = http.createServer(async (req, res) => {
   // DNS リバインディング対策。攻撃者ドメインを 127.0.0.1 に向けられても Host が一致しない。
-  if (!ALLOWED_HOSTS.has(req.headers.host || '')) return deny(res, 403, 'bad host');
+  if (!LOOPBACK_HOST.test(req.headers.host || '')) return deny(res, 403, 'bad host');
 
   const url = new URL(req.url, `http://${req.headers.host}`);
 
