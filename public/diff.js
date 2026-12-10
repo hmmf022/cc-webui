@@ -15,6 +15,9 @@
 
   // 行数がこれを超えるファイルは、開くまで描画しない（GitHub の「Load diff」と同じ）。
   const LARGE_FILE_LINES = 1500;
+  // 書き溜めたコメントを見分ける ID。crypto.randomUUID は https か localhost でしか使えず、
+  // LAN から http で開くと止まるため、どこでも使える getRandomValues で作る。
+  const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
   const statusLabel = (s) => ('ADMRCTU'.includes(s) ? t(`diff.status${s}`) : s);
 
   let view = localStorage.getItem('diffView') === 'unified' ? 'unified' : 'split';
@@ -260,7 +263,7 @@
     box.appendChild(textarea);
     const actions = el('div', 'comment-actions');
     const make = () => ({
-      id: crypto.randomUUID(), scope: scopeKey(), scopeLabel: scopeLabel(), path: file.path, side, start, end,
+      id: newId(), scope: scopeKey(), scopeLabel: scopeLabel(), path: file.path, side, start, end,
       snippet: snippetOf(file, side, start, end), body: textarea.value.trim(), queued: false,
     });
     const addDraft = () => {
