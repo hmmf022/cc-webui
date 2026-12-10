@@ -353,6 +353,7 @@
     },
     webui_hello(ev) {
       cwdEl.textContent = ev.cwd;
+      cwdEl.title = ev.cwd;
       sessionCwd = ev.cwd;
       fileToken = ev.fileToken || '';
       sessionTitle = ev.title || '';
