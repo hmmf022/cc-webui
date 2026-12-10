@@ -53,6 +53,20 @@ node server.js /path/to/project
 
 ポートは `-p 9000`（`--port 9000`）で変えられます。環境変数 `PORT` より優先します。
 
+### サーバモード（`--lan`）
+
+開発サーバなどに入れて、LAN や Tailscale の端末（スマホ・タブレットを含む）から開くときに使います。
+
+```bash
+node server.js /path/to/project --lan
+node server.js /path/to/project --lan --allow-host devbox   # 名前で開くとき
+```
+
+- 全アドレスで待ち受け、そのマシンのアドレスごとに開く URL を表示する
+- 開けるのは、プライベートアドレス（`10.*`・`172.16-31.*`・`192.168.*`）と Tailscale（`100.64-127.*`）の端末だけ
+- 名前（`http://devbox:8787/` など）で開くときは、その名前を `--allow-host` で指定する
+- 通信は暗号化されない http。信用できないネットワークでは Tailscale 経由で開く
+
 ## 設定（環境変数）
 
 | 変数 | 既定値 | 内容 |
@@ -79,9 +93,9 @@ node server.js /path/to/project
 
 ## 安全のための作り
 
-手元で自分だけが使う前提です。
+自分だけが使う前提です。
 
-- `127.0.0.1` だけで待ち受ける
+- `127.0.0.1` だけで待ち受ける。`--lan` のときは全アドレスで待ち受けるが、接続元はプライベートアドレスと Tailscale の範囲に、Host はそのマシンのアドレスと `--allow-host` の名前に限る
 - 起動のたびに作る合言葉（URL の `?t=`）がないと使えない。ブラウザには localStorage に保存する
 - POST は Origin を確かめる。Host も確かめる（DNS リバインディング対策）
 - 画面は CSP で自分のサーバ以外のスクリプト・通信を止め、表示は `textContent` だけで組み立てる（`innerHTML` を使わない）

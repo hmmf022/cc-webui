@@ -55,6 +55,20 @@ If the working folder is omitted, the folder where you ran `node server.js` beco
 
 Change the port with `-p 9000` (`--port 9000`). It takes precedence over the `PORT` environment variable.
 
+### Server mode (`--lan`)
+
+Use this when running it on a dev server and opening it from devices on the LAN or Tailscale (including phones and tablets).
+
+```bash
+node server.js /path/to/project --lan
+node server.js /path/to/project --lan --allow-host devbox   # to open it by name
+```
+
+- Listens on all addresses and prints a URL for each address of the machine
+- Only devices with private addresses (`10.*`, `172.16-31.*`, `192.168.*`) or Tailscale addresses (`100.64-127.*`) can open it
+- To open it by name (e.g. `http://devbox:8787/`), pass that name with `--allow-host`
+- Traffic is unencrypted http. On untrusted networks, open it through Tailscale
+
 ## Configuration (environment variables)
 
 | Variable | Default | Description |
@@ -81,9 +95,9 @@ Attachments are saved in the conversation's working folder, under `.cc-webui/upl
 
 ## Security design
 
-It is meant for a single user on their own machine.
+It is meant for a single user.
 
-- Listens on `127.0.0.1` only
+- Listens on `127.0.0.1` only. With `--lan` it listens on all addresses, but only accepts clients with private or Tailscale addresses, and only the machine's own addresses and `--allow-host` names as the Host
 - Requires a token generated at each startup (`?t=` in the URL). The browser keeps it in localStorage
 - POST requests are checked by Origin; the Host header is also checked (against DNS rebinding)
 - The pages use a CSP that blocks scripts and connections other than this server, and are built with `textContent` only (no `innerHTML`)
