@@ -311,6 +311,13 @@ ul.sessions a::after { content: ''; position: absolute; inset: 0; border-radius:
 }
 .list-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
 .list-head h2 { margin: 0; }
+/* 長いパスは選択欄の幅で切る。スマホ幅では見出しの下の行に下ろし、幅いっぱいに使う。 */
+#dir-filter { min-width: 0; max-width: 360px; flex: 0 1 auto; text-overflow: ellipsis; background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: 10px; padding: 4px 8px; font-family: var(--font-mono); font-size: 13px; }
+#dir-filter[hidden] { display: none; }
+@media (max-width: 480px) {
+  .list-head { flex-wrap: wrap; }
+  #dir-filter { order: 1; flex-basis: 100%; max-width: none; }
+}
 /* 操作のボタンはカードの右上に置き、カード全体に広げたリンクより上に出す。 */
 .card-actions { position: absolute; top: 8px; right: 10px; z-index: 1; display: flex; gap: 6px; }
 .card-actions button { font-size: 12px; padding: 0 8px; line-height: 1.6; }
@@ -369,7 +376,7 @@ body.diff-page { --add-bg: color-mix(in srgb, var(--ok) 16%, transparent); --del
 .totals .minus, .diff-stat .minus { color: var(--danger); font-weight: 600; margin-left: 6px; }
 .untracked-toggle { color: var(--muted); font-size: 13px; cursor: pointer; }
 .view-switch { display: inline-flex; margin-left: auto; }
-.view-switch button { background: transparent; color: var(--muted); border: 1px solid var(--border); font-weight: 400; padding: 4px 12px; border-radius: 0; }
+.view-switch button { white-space: nowrap; background: transparent; color: var(--muted); border: 1px solid var(--border); font-weight: 400; padding: 4px 12px; border-radius: 0; }
 .view-switch button:first-child { border-radius: 10px 0 0 10px; }
 .view-switch button:last-child { border-radius: 0 10px 10px 0; border-left: 0; }
 .view-switch button[aria-pressed="true"] { background: var(--accent); color: var(--surface); border-color: var(--accent); }

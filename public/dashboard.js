@@ -61,16 +61,20 @@
     }
   };
 
-  // 最近使った作業フォルダを新しい順に最大 5 件。ゴミ箱の会話も、フォルダはまた使うことがあるため含める。
-  const renderRecentDirs = (all) => {
+  // 作業フォルダを最近使った順に重複なく並べる。ゴミ箱の会話のフォルダも、また使うことがあるため含める。
+  const recentDirs = (all) => {
     const dirs = [];
     for (const s of [...all].sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))) {
       if (s.cwd && !dirs.includes(s.cwd)) dirs.push(s.cwd);
-      if (dirs.length === 5) break;
     }
+    return dirs;
+  };
+
+  // 新しい会話の入力欄の下に出す候補（最大 5 件）。
+  const renderRecentDirs = (dirs) => {
     const box = $('recent-dirs');
     box.replaceChildren(box.firstElementChild);
-    for (const dir of dirs) {
+    for (const dir of dirs.slice(0, 5)) {
       const b = el('button', 'candidate', dir);
       b.type = 'button';
       b.addEventListener('click', () => {
@@ -82,19 +86,44 @@
     box.hidden = dirs.length === 0;
   };
 
+  // 一覧の絞り込み。一覧は他のタブの操作でも届き直すため、選択肢が変わったときだけ作り直す
+  // （開いている選択欄が閉じないように）。選んでいたフォルダの会話がなくなったら「すべて」に戻す。
+  let dirFilter = '';
+  let dirFilterKey = null;
+  const renderDirFilter = (dirs) => {
+    if (dirs.length < 2 || !dirs.includes(dirFilter)) dirFilter = '';
+    const select = $('dir-filter');
+    const key = dirs.join('\n');
+    if (key !== dirFilterKey) {
+      dirFilterKey = key;
+      const all = el('option', '', t('dash.allFolders'));
+      all.value = '';
+      select.replaceChildren(all, ...dirs.map((dir) => {
+        const option = el('option', '', dir);
+        option.value = dir;
+        return option;
+      }));
+    }
+    select.value = dirFilter;
+    select.hidden = dirs.length < 2;
+  };
+
   // 一覧とゴミ箱は見出しのボタンで切り替える。どちらも同じ一覧（サーバから丸ごと届く）を振り分けて出す。
   const render = (all) => {
     lastSessions = all;
-    renderRecentDirs(all);
+    const dirs = recentDirs(all);
+    renderRecentDirs(dirs);
+    renderDirFilter(dirs);
     const trashed = all.filter((s) => s.trashed);
-    const sessions = showTrash ? trashed : all.filter((s) => !s.trashed);
+    // 件数は絞り込む前の全体のまま出す。
+    const sessions = (showTrash ? trashed : all.filter((s) => !s.trashed)).filter((s) => !dirFilter || s.cwd === dirFilter);
     $('view-active').textContent = t('dash.viewActive', { n: all.length - trashed.length });
     $('view-trash').textContent = t('dash.viewTrash', { n: trashed.length });
     $('view-active').setAttribute('aria-pressed', String(!showTrash));
     $('view-trash').setAttribute('aria-pressed', String(showTrash));
     list.replaceChildren();
     $('empty').hidden = sessions.length > 0;
-    $('empty').textContent = showTrash ? t('dash.trashEmpty') : t('dash.empty');
+    $('empty').textContent = dirFilter ? t('dash.dirFilterEmpty') : showTrash ? t('dash.trashEmpty') : t('dash.empty');
     // 1 件を「題名」と「状態 · 最終更新 · 作業フォルダ」の 2 行で出す（狭い画面では作業フォルダを 3 行目に下ろす）。
     for (const s of sessions) {
       const item = el('li', `status-${s.status}`);
@@ -180,6 +209,10 @@
   };
   $('view-active').addEventListener('click', () => switchView(false));
   $('view-trash').addEventListener('click', () => switchView(true));
+  $('dir-filter').addEventListener('change', () => {
+    dirFilter = $('dir-filter').value;
+    render(lastSessions);
+  });
 
   $('new-form').addEventListener('submit', async (e) => {
     e.preventDefault();
