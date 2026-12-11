@@ -204,6 +204,7 @@ const summaryOf = (session) => ({
   createdAt: session.meta.createdAt,
   updatedAt: session.meta.updatedAt,
   trashed: Boolean(session.meta.trashedAt),
+  tasks: session.backgroundTasks.length,
   transcriptMissing: Boolean(session.transcriptMissing),
 });
 
@@ -352,6 +353,8 @@ function startProcess(session) {
       if (event.type === 'rate_limit_event') updateRateLimits(event.rate_limit_info);
       if (event.type === 'system' && event.subtype === 'background_tasks_changed') {
         session.backgroundTasks = Array.isArray(event.tasks) ? event.tasks : [];
+        // 一覧の [ゴミ箱] を、作業が終わったら押せるようにする。
+        notifyDashboard();
       }
       broadcast(session, event);
       if (event.type === 'result' || (event.type === 'system' && event.subtype === 'init')) notifyDashboard();
@@ -680,6 +683,8 @@ async function handleRequest(req, res) {
     const action = TRASH_ACTIONS[url.pathname];
     if (action === 'trash') {
       if (['responding', 'permission', 'question'].includes(statusOf(session))) return deny(res, 409, msg(langOf(req), 'err.busyCannotTrash'));
+      // 返事が終わってもバックグラウンドの作業は動いていることがあり、claude を止めると作業ごと終わる。
+      if (session.backgroundTasks.length > 0) return deny(res, 409, msg(langOf(req), 'err.backgroundCannotTrash'));
       session.meta.trashedAt = new Date().toISOString();
       store.saveMeta(session.meta);
       await stopProcess(session, 'trash');

@@ -168,6 +168,9 @@
         if (BUSY.includes(s.status)) {
           trash.disabled = true;
           trash.title = t('dash.trashBusy');
+        } else if (s.tasks > 0) {
+          trash.disabled = true;
+          trash.title = t('dash.trashBackground');
         }
         actions.append(trash);
       }
