@@ -14,7 +14,8 @@ The UI is shown in English or Japanese, following your browser's language settin
 - **Questions and plans**: When Claude asks a question (AskUserQuestion), pick from the choices or type your own answer. A plan from plan mode is shown formatted; approve it, or send it back with what should change
 - **Messages between sessions**: When sessions talk to each other with SendMessage (for example, a planner and an implementer), messages received are shown as "From <session>" and messages sent as "→ To <session>", with the full text. Note that in auto mode, Claude Code may block a reply to another session unless you have told that session it may reply
 - **Interrupt**: Stop a response with the Stop button or Esc (same as Esc in the terminal)
-- **Dashboard**: Lists conversations and opens each one in its own tab. "Waiting for permission", "waiting for your answer" and "responding" are shown in the list and in the tab title
+- **Dashboard**: Lists conversations and opens each one in its own tab. "Waiting for permission", "waiting for your answer" and "responding" are shown in the list and in the tab title. Each time it is opened, Claude Code's conversation files are checked again: conversations whose file is gone are marked "No conversation file", and the last-updated time of conversations continued in the terminal is brought up to date
+- **Trash**: [Move to trash] on a card removes the conversation from the list. Switch to the trash with "List / Trash" next to the heading, then [Restore] or [Delete permanently]. Conversations that are responding or waiting for you can't be moved. Moving one stops its idle `claude`. Deleting permanently removes only this UI's records; Claude Code's conversation file is kept (you can add it back by `session_id`)
 - **Open the working folder**: [Open] on a card in the conversation list or in the conversation header opens the working folder in the file manager. Local mode only; hidden with `--lan`. Tested on WSL (Explorer). Not tested on macOS (`open`) or Linux (`xdg-open`)
 - **Add terminal conversations**: Enter a `session_id` to add a conversation started in the terminal and continue it. The original working folder is detected automatically; if it cannot be determined, candidates are offered
 - **Resume**: After a server restart, past exchanges (including permission cards, durations and interruption markers) are shown and you can continue from where you left off
@@ -87,10 +88,12 @@ Claude Code already stores conversation content under `~/.claude/projects/`, so 
 
 This UI only stores what Claude Code's files do not contain:
 
-- Conversation list info (working folder, title, etc.)
+- Conversation list info (working folder, title, when it was moved to the trash, etc.)
 - Answers to permission cards
 - Turn results (duration, cost)
 - Interruption and stop markers
+
+[Delete permanently] removes these records for that conversation.
 
 Folders are created with mode `700` and files with `600`.
 
