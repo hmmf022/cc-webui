@@ -211,10 +211,12 @@
     sendButton.classList.toggle('stop', busy);
     // 待っているのが質問カードだけなら「回答待ち」と出す。
     const onlyQuestions = permissionCards.size > 0 && [...permissionCards.values()].every((c) => c.classList.contains('question-card'));
-    if (onlyQuestions) statusEl.textContent = t('chat.statusQuestion');
-    else if (permissionCards.size > 0) statusEl.textContent = t('chat.statusPermission');
-    else if (busy) statusEl.textContent = t('chat.statusResponding');
-    else statusEl.textContent = stopped ? t('chat.statusStopped') : '';
+    const key = onlyQuestions ? 'chat.statusQuestion'
+      : permissionCards.size > 0 ? 'chat.statusPermission'
+        : busy ? 'chat.statusResponding'
+          : stopped ? 'chat.statusStopped' : '';
+    // スマホ幅では短い形（停止中・応答中など）を出す。
+    statusEl.replaceChildren(...(key ? [el('span', 'full-only', t(key)), el('span', 'short-only', t(`${key}Short`))] : []));
     // 別のタブで作業していても、タブの題名で許可待ち・応答中に気づけるようにする。
     const prefix = onlyQuestions ? t('chat.titleQuestion') : permissionCards.size > 0 ? t('chat.titlePermission') : busy ? t('chat.titleResponding') : '';
     document.title = `${prefix}${sessionTitle || t('chat.newTitle')} - Claude Code`;
