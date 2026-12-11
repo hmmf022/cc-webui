@@ -623,13 +623,21 @@
 
   // ---------- 読み込み ----------
 
+  // 読み込み中の操作（比べる元・タブ・コミットの切り替えなど）は捨てずに覚えておく。途中の読み込みは
+  // 古い条件の結果なので画面に出さずに打ち切り、終わったら今の条件で読み直す。打ち切らないと、
+  // 古い結果の base で選び直した比べる元が上書きされる。
   let loading = false;
+  let again = false;
   const load = async () => {
-    if (loading) return;
+    if (loading) {
+      again = true;
+      return;
+    }
     loading = true;
     statusEl.textContent = t('diff.loading');
     try {
       const summary = await api('/api/diff/summary', { base });
+      if (again) return;
       if (!summary.isRepo) {
         treeEl.replaceChildren();
         filesEl.replaceChildren(el('p', 'diff-empty', t('diff.notRepo')));
@@ -650,21 +658,30 @@
         : summary.mergeBaseNote === 'unrelated' ? t('diff.mergeBaseUnrelated')
           : t('diff.mergeBase', { id: summary.mergeBase });
       $('merge-base').textContent = summary.base ? mergeBaseText : t('diff.noBase');
-      commitList = await api('/api/diff/commits', { base });
+      const commits = await api('/api/diff/commits', { base });
+      if (again) return;
+      commitList = commits;
       // 表示中のコミットが範囲から外れた（比べる元を変えた等）ら一覧に戻す。
       if (commitId && !commitEntries().some((c) => c.id === commitId)) {
         commitId = '';
         setUrl();
       }
       const untracked = untrackedBox.checked ? '1' : '0';
-      if (tab === 'files') data = await api('/api/diff', { base, untracked });
-      else if (commitId) data = await api('/api/diff/commit', { id: commitId, untracked });
+      let next = data;
+      if (tab === 'files') next = await api('/api/diff', { base, untracked });
+      else if (commitId) next = await api('/api/diff/commit', { id: commitId, untracked });
+      if (again) return;
+      data = next;
       statusEl.textContent = '';
       render();
     } catch (err) {
-      statusEl.textContent = t('diff.loadFailed', { detail: err.message });
+      if (!again) statusEl.textContent = t('diff.loadFailed', { detail: err.message });
     } finally {
       loading = false;
+      if (again) {
+        again = false;
+        load();
+      }
     }
   };
 
