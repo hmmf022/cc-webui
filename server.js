@@ -7,7 +7,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const readline = require('readline');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const store = require('./store');
 const { msg, langOf, serverLang } = require('./messages');
 const gitDiff = require('./git-diff');
@@ -68,6 +68,9 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const CLEAR_COMMAND = /^\s*\/(clear|reset|new)(\s|$)/;
 const UNAVAILABLE_COMMAND = /^\s*\/(help|status)(\s|$)/;
 const IDLE_STOP_MS = Number(process.env.WEBUI_IDLE_STOP_SECONDS || 600) * 1000;
+// 作業フォルダをファイルマネージャで開く機能。--lan のときは開くのがサーバ機の画面になり、
+// 離れた端末からサーバ機でプログラムを起動できてしまうため、ボタンを隠すだけでなく API ごと切る。
+const OPEN_FOLDER = !LAN && process.env.WEBUI_OPEN_FOLDER !== '0';
 
 // 手元モードは loopback だけで待ち受ける。--lan（サーバモード）のときだけ全アドレスで待ち受け、
 // 開発サーバに入れて LAN や Tailscale の端末から開けるようにする。
@@ -406,6 +409,31 @@ function tokenMatches(given, expected = TOKEN) {
   return crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected));
 }
 
+// WSL では Linux のパスを Windows 形式に直してエクスプローラに渡す。起動できたかだけを見て、
+// 終了コードは見ない（explorer.exe はフォルダを開けても 1 を返す）。
+function launchDetached(command, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { detached: true, stdio: 'ignore' });
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
+
+async function openFolder(dir) {
+  if (process.platform === 'darwin') return launchDetached('open', [dir]);
+  if (process.platform === 'win32') return launchDetached('explorer.exe', [dir]);
+  if (/microsoft/i.test(os.release())) {
+    const winPath = await new Promise((resolve, reject) => {
+      execFile('wslpath', ['-w', dir], (err, out) => (err ? reject(err) : resolve(out.trim())));
+    });
+    return launchDetached('explorer.exe', [winPath]);
+  }
+  return launchDetached('xdg-open', [dir]);
+}
+
 function deny(res, status, message) {
   res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end(message);
@@ -495,7 +523,7 @@ const server = http.createServer(async (req, res) => {
       'Cache-Control': 'no-store',
       Connection: 'keep-alive',
     });
-    res.write(`data: ${JSON.stringify({ type: 'config', defaultDir: DEFAULT_DIR })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'config', defaultDir: DEFAULT_DIR, openFolder: OPEN_FOLDER })}\n\n`);
     res.write(`data: ${JSON.stringify({ type: 'sessions', sessions: listSessions() })}\n\n`);
     if (rateLimits) res.write(limitsMessage());
     dashboardClients.add(res);
@@ -519,6 +547,22 @@ const server = http.createServer(async (req, res) => {
     notifyDashboard();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ id: session.id }));
+  }
+
+  // 開けるのは登録済みの会話の作業フォルダだけ。画面からパスは受け取らない。
+  if (req.method === 'POST' && url.pathname === '/api/open-folder') {
+    if (!checkBrowserPost(req, res)) return;
+    if (!OPEN_FOLDER) return deny(res, 403, 'open folder disabled');
+    const session = findSession(url, res);
+    if (!session) return;
+    if (!isDirectory(session.cwd)) return deny(res, 400, msg(langOf(req), 'err.noFolder', { dir: session.cwd }));
+    try {
+      await openFolder(session.cwd);
+    } catch (e) {
+      return deny(res, 500, e.message);
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end('{}');
   }
 
   // ターミナルで始めた会話を ID で一覧に加える。元の作業フォルダで再開しないと、Claude が別の場所の
@@ -568,7 +612,7 @@ const server = http.createServer(async (req, res) => {
       'Cache-Control': 'no-store',
       Connection: 'keep-alive',
     });
-    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN, contextWindow: session.meta.contextWindow || null })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN, contextWindow: session.meta.contextWindow || null, openFolder: OPEN_FOLDER })}\n\n`);
     for (const event of ensureHistory(session)) res.write(`data: ${JSON.stringify(event)}\n\n`);
     // ターミナルの会話などはターンの終わり（result）が記録に残らず、再送だけでは応答中のまま見えるため、今の状態を送る。
     res.write(`data: ${JSON.stringify({ type: 'webui_state', responding: session.turnActive, running: isRunning(session), tasks: session.backgroundTasks })}\n\n`);

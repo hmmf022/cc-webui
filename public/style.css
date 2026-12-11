@@ -297,6 +297,8 @@ ul.sessions a::after { content: ''; position: absolute; inset: 0; border-radius:
 .session-meta .state, .session-meta .time { white-space: nowrap; }
 /* 長いパスは途中でも折り返す。 */
 .session-meta .cwd { font-family: var(--font-mono); font-size: 12.5px; overflow-wrap: anywhere; min-width: 0; }
+/* カード全体に広げたリンクより上に置き、ボタンを押したときに会話が開かないようにする。 */
+.session-meta button.open-folder { position: relative; z-index: 1; font-family: var(--font-sans); font-size: 12px; padding: 0 8px; line-height: 1.6; vertical-align: baseline; }
 /* スマホ幅では作業フォルダを 3 行目に下ろす。 */
 @media (max-width: 480px) {
   .session-meta .cwd { flex-basis: 100%; }

@@ -21,6 +21,8 @@
     return node;
   };
 
+  let openFolderEnabled = false;
+
   const chatUrl = (id) => `/chat?s=${encodeURIComponent(id)}`;
 
   // ポップアップブロックを避けるため、クリック直後に同期で空タブを開いてから URL を入れる。
@@ -55,7 +57,21 @@
       title.appendChild(link);
       if (s.origin === 'added') title.appendChild(el('span', 'badge', t('dash.terminal')));
       const meta = el('div', 'session-meta');
-      meta.append(el('span', 'state', STATUS_LABELS[s.status] || s.status), el('span', 'time', formatTime(s.updatedAt)), el('span', 'cwd', s.cwd));
+      const cwd = el('span', 'cwd', s.cwd);
+      if (openFolderEnabled) {
+        const open = el('button', 'plain small open-folder', t('dash.openFolder'));
+        open.type = 'button';
+        open.title = t('dash.openFolderTitle');
+        open.addEventListener('click', async () => {
+          try {
+            await post(`/api/open-folder?s=${encodeURIComponent(s.id)}`, {});
+          } catch (err) {
+            $('status').textContent = t('dash.openFolderFailed', { detail: err.message });
+          }
+        });
+        cwd.append(' ', open);
+      }
+      meta.append(el('span', 'state', STATUS_LABELS[s.status] || s.status), el('span', 'time', formatTime(s.updatedAt)), cwd);
       item.append(title, meta);
       list.appendChild(item);
     }
@@ -75,7 +91,10 @@
   const events = new EventSource(`/dashboard-events?t=${encodeURIComponent(token)}`);
   events.onmessage = (message) => {
     const ev = JSON.parse(message.data);
-    if (ev.type === 'config' && !$('new-cwd').value) $('new-cwd').value = ev.defaultDir;
+    if (ev.type === 'config') {
+      if (!$('new-cwd').value) $('new-cwd').value = ev.defaultDir;
+      openFolderEnabled = ev.openFolder === true;
+    }
     if (ev.type === 'sessions') render(ev.sessions);
     if (ev.type === 'limits') window.renderRateLimits(ev);
     $('status').textContent = '';
