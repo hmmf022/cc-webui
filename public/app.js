@@ -14,6 +14,7 @@
   const statusEl = document.getElementById('status');
   const pendingEl = document.getElementById('pending');
   const tasksEl = document.getElementById('tasks');
+  const contextEl = document.getElementById('context');
   const fileInput = document.getElementById('file-input');
   // 合言葉の入れ直しで他のタブが読み直されても、書きかけの発言が消えないようにする（auth.js）。
   const draftKey = `draft:${sessionId}`;
@@ -230,6 +231,24 @@
     }
   };
 
+  // コンテキストの使用量は、本体の最後の発言の入力側の合計（キャッシュ分を含む）。上限はサーバから受け取る。
+  let contextTokens = null;
+  let contextWindow = null;
+  const formatTokens = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+  const renderContext = () => {
+    contextEl.hidden = contextTokens === null;
+    if (contextTokens === null) return;
+    const used = formatTokens(contextTokens);
+    contextEl.textContent = contextWindow
+      ? t('chat.context', { used, total: formatTokens(contextWindow), pct: Math.round((contextTokens / contextWindow) * 100) })
+      : t('chat.contextNoTotal', { used });
+  };
+  const setContextUsage = (usage) => {
+    if (!usage) return;
+    contextTokens = (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0);
+    renderContext();
+  };
+
   const setTool = (summary) => {
     currentTool = summary;
     renderActivity();
@@ -396,6 +415,8 @@
       fileToken = ev.fileToken || '';
       sessionTitle = ev.title || '';
       stopped = !ev.running;
+      if (ev.contextWindow) contextWindow = ev.contextWindow;
+      renderContext();
       updateStatus();
     },
     webui_state(ev) {
@@ -488,6 +509,7 @@
       updateStatus();
     },
     assistant(ev) {
+      setContextUsage(ev.message.usage);
       for (const block of ev.message.content || []) {
         if (block.type === 'text' && block.text.trim() !== '') {
           const wrap = entry('assistant', 'Claude');
@@ -535,6 +557,10 @@
       const cost = typeof ev.total_cost_usd === 'number' ? ` / $${ev.total_cost_usd.toFixed(4)}` : '';
       const label = interruptRequested && ev.subtype === 'error_during_execution' ? t('chat.interrupted') : ev.subtype;
       append(el('div', 'entry system', `— ${label} / ${seconds}s${cost}`));
+      if (ev.webui_context_window) {
+        contextWindow = ev.webui_context_window;
+        renderContext();
+      }
       interruptRequested = false;
       setBusy(false);
     },

@@ -155,6 +155,15 @@ function createNewSession(cwd) {
   return registerSession(meta, []);
 }
 
+// コンテキストの上限は会話記録に残らず、ターンの終わり（result）のモデル別集計にしか出ない。
+// サブエージェントが別のモデルを使うと複数並ぶため、本体のモデル（init の model）の値を取る。
+function contextWindowOf(modelUsage, model) {
+  if (!modelUsage || typeof modelUsage !== 'object') return null;
+  const entries = Object.values(modelUsage);
+  const entry = modelUsage[model] || (entries.length === 1 ? entries[0] : null);
+  return entry && Number.isFinite(entry.contextWindow) ? entry.contextWindow : null;
+}
+
 function touchMeta(session, changes) {
   Object.assign(session.meta, changes, { updatedAt: new Date().toISOString() });
   store.saveMeta(session.meta);
@@ -274,11 +283,15 @@ function startProcess(session) {
       }
       if (event.type === 'system' && event.subtype === 'init') {
         session.turnActive = true;
+        session.model = event.model;
         if (!session.meta.hasConversation) touchMeta(session, { hasConversation: true });
       }
       if (event.type === 'result') {
         session.turnActive = false;
-        touchMeta(session, {});
+        // 再読み込みやサーバの再起動の後も割合を出せるよう、上限は会話の情報に残す。
+        const contextWindow = contextWindowOf(event.modelUsage, session.model);
+        if (contextWindow) event.webui_context_window = contextWindow;
+        touchMeta(session, contextWindow ? { contextWindow } : {});
       }
       if (event.type === 'rate_limit_event') updateRateLimits(event.rate_limit_info);
       if (event.type === 'system' && event.subtype === 'background_tasks_changed') {
@@ -553,7 +566,7 @@ const server = http.createServer(async (req, res) => {
       'Cache-Control': 'no-store',
       Connection: 'keep-alive',
     });
-    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN, contextWindow: session.meta.contextWindow || null })}\n\n`);
     for (const event of ensureHistory(session)) res.write(`data: ${JSON.stringify(event)}\n\n`);
     // ターミナルの会話などはターンの終わり（result）が記録に残らず、再送だけでは応答中のまま見えるため、今の状態を送る。
     res.write(`data: ${JSON.stringify({ type: 'webui_state', responding: session.turnActive, running: isRunning(session), tasks: session.backgroundTasks })}\n\n`);

@@ -511,9 +511,12 @@ body.commit-list-mode .file-tree { display: none; }
 .spinner { flex-shrink: 0; width: 12px; height: 12px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* 動いているバックグラウンド作業（app.js の setTasks）。入力欄の下に出す。 */
-#tasks { width: 100%; max-width: calc(var(--column) + 40px); margin: -12px auto 0; padding: 0 20px 12px; color: var(--muted); font-size: 13px; }
+/* 入力欄の下の行。左に動いているバックグラウンド作業（app.js の setTasks）、右にコンテキストの使用量。 */
+#footer { display: flex; align-items: flex-start; gap: 12px; width: 100%; max-width: calc(var(--column) + 40px); margin: -12px auto 0; padding: 0 20px 12px; color: var(--muted); font-size: 13px; }
+#tasks { flex: 1; min-width: 0; }
 #tasks[hidden] { display: none; }
+#context { margin-left: auto; flex-shrink: 0; white-space: nowrap; }
+#context[hidden] { display: none; }
 /* ツールの行の details の枠や等幅フォントは付けない。 */
 #tasks details { border: none; background: none; padding: 0; margin: 0; }
 #tasks summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 4px; font-family: inherit; }
