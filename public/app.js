@@ -30,16 +30,18 @@
   });
 
   const openFolderButton = document.getElementById('open-folder');
-  openFolderButton.addEventListener('click', async () => {
+  // relative を渡すと、そのファイルを選んだ状態でフォルダを開く。
+  const openFolder = async (relative) => {
     const res = await fetch(`/api/open-folder?${sessionQuery}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-WebUI-Token': token },
-      body: '{}',
+      body: JSON.stringify(relative === undefined ? {} : { path: relative }),
     });
     if (!res.ok) {
       append(el('div', 'entry error-line', t('chat.openFolderFailed', { detail: `${res.status} ${await res.text()}` })));
     }
-  });
+  };
+  openFolderButton.addEventListener('click', () => openFolder());
 
   // ツールの実行と結果は既定で隠す。見たいときだけヘッダのボタンで出す（選択はブラウザに残す）。
   const toolsButton = document.getElementById('toggle-tools');
@@ -64,6 +66,7 @@
   let sessionTitle = '';
   let sessionCwd = '';
   let fileToken = '';
+  let openFolderEnabled = false;
   // Write/Edit で書かれた HTML。結果が成功で返ってきたら埋め込む。tool_use_id → パス。
   const pendingHtmlWrites = new Map();
   const HTML_PATH = /^[^\s`'"<>|]+\.html?$/i;
@@ -95,6 +98,13 @@
     close.type = 'button';
     close.addEventListener('click', () => card.remove());
     head.appendChild(open);
+    if (openFolderEnabled) {
+      const reveal = el('button', 'report-close', t('report.reveal'));
+      reveal.type = 'button';
+      reveal.title = t('report.revealTitle');
+      reveal.addEventListener('click', () => openFolder(relative));
+      head.appendChild(reveal);
+    }
     head.appendChild(close);
     card.appendChild(head);
     const frameWrap = el('div', 'report-frame');
@@ -430,7 +440,8 @@
       cwdEl.textContent = ev.cwd;
       cwdEl.title = ev.cwd;
       sessionCwd = ev.cwd;
-      openFolderButton.hidden = ev.openFolder !== true;
+      openFolderEnabled = ev.openFolder === true;
+      openFolderButton.hidden = !openFolderEnabled;
       fileToken = ev.fileToken || '';
       sessionTitle = ev.title || '';
       stopped = !ev.running;

@@ -422,16 +422,31 @@ function launchDetached(command, args) {
   });
 }
 
-async function openFolder(dir) {
-  if (process.platform === 'darwin') return launchDetached('open', [dir]);
-  if (process.platform === 'win32') return launchDetached('explorer.exe', [dir]);
+// file を渡すと、そのファイルを選んだ状態でフォルダを開く。xdg-open には選ぶ指定がないため、
+// Linux では入っているフォルダを開くだけにする。explorer.exe の /select, とパスを 1 つの引数にすると、
+// パスに空白があるとき全体が引用符で囲まれ、エクスプローラが解釈できずに既定のフォルダを開く。
+async function openFolder(dir, file) {
+  if (process.platform === 'darwin') return launchDetached('open', file ? ['-R', file] : [dir]);
+  if (process.platform === 'win32') return launchDetached('explorer.exe', file ? ['/select,', file] : [dir]);
   if (/microsoft/i.test(os.release())) {
     const winPath = await new Promise((resolve, reject) => {
-      execFile('wslpath', ['-w', dir], (err, out) => (err ? reject(err) : resolve(out.trim())));
+      execFile('wslpath', ['-w', file || dir], (err, out) => (err ? reject(err) : resolve(out.trim())));
     });
-    return launchDetached('explorer.exe', [winPath]);
+    return launchDetached('explorer.exe', file ? ['/select,', winPath] : [winPath]);
   }
-  return launchDetached('xdg-open', [dir]);
+  return launchDetached('xdg-open', [file ? path.dirname(file) : dir]);
+}
+
+// 作業フォルダからの相対パスを実体のパスにする。シンボリックリンクで外を指すものも弾くため、
+// 実体のパスで作業フォルダの内側か確かめる。内側のファイルでなければ null。
+function fileInside(cwd, relative) {
+  try {
+    const root = fs.realpathSync(cwd);
+    const real = fs.realpathSync(path.resolve(root, relative));
+    return real.startsWith(root + path.sep) && fs.statSync(real).isFile() ? real : null;
+  } catch (e) {
+    return null;
+  }
 }
 
 function deny(res, status, message) {
@@ -549,15 +564,27 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify({ id: session.id }));
   }
 
-  // 開けるのは登録済みの会話の作業フォルダだけ。画面からパスは受け取らない。
+  // 開けるのは登録済みの会話の作業フォルダと、その中のファイル（選んだ状態で開く）だけ。
+  // ファイルは作業フォルダからの相対パスで受け、外を指すものは断る。
   if (req.method === 'POST' && url.pathname === '/api/open-folder') {
     if (!checkBrowserPost(req, res)) return;
     if (!OPEN_FOLDER) return deny(res, 403, 'open folder disabled');
     const session = findSession(url, res);
     if (!session) return;
-    if (!isDirectory(session.cwd)) return deny(res, 400, msg(langOf(req), 'err.noFolder', { dir: session.cwd }));
+    let body;
     try {
-      await openFolder(session.cwd);
+      body = await readJsonBody(req, 64 * 1024);
+    } catch (e) {
+      return deny(res, 400, 'bad body');
+    }
+    if (!isDirectory(session.cwd)) return deny(res, 400, msg(langOf(req), 'err.noFolder', { dir: session.cwd }));
+    let file = null;
+    if (typeof body.path === 'string') {
+      file = fileInside(session.cwd, body.path);
+      if (!file) return deny(res, 404, 'not found');
+    }
+    try {
+      await openFolder(session.cwd, file);
     } catch (e) {
       return deny(res, 500, e.message);
     }
@@ -793,16 +820,8 @@ const server = http.createServer(async (req, res) => {
     } catch (e) {
       return deny(res, 400, 'bad path');
     }
-    // シンボリックリンクで外を指すファイルも弾くため、実体のパスで作業フォルダの内側か確かめる。
-    let real;
-    let root;
-    try {
-      root = fs.realpathSync(session.cwd);
-      real = fs.realpathSync(path.resolve(root, relative));
-    } catch (e) {
-      return deny(res, 404, 'not found');
-    }
-    if (!real.startsWith(root + path.sep) || !fs.statSync(real).isFile()) return deny(res, 404, 'not found');
+    const real = fileInside(session.cwd, relative);
+    if (!real) return deny(res, 404, 'not found');
     res.writeHead(200, {
       'Content-Type': contentTypeOf(real),
       // 新しいタブで直接開いた場合も、このアプリと別のオリジン扱いにして API や画面に触れさせない。

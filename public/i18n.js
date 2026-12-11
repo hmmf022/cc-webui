@@ -89,6 +89,8 @@
       'tool.resultError': '✖ {name} の結果（エラー）',
       'report.outside': '作業フォルダの外のファイルは表示できません。',
       'report.openTab': '新しいタブで開く',
+      'report.reveal': 'フォルダで表示',
+      'report.revealTitle': 'このファイルを選んだ状態でファイルマネージャを開く',
       'report.close': '閉じる',
       'report.clickToShow': 'クリックで報告を表示',
 
@@ -271,6 +273,8 @@
       'tool.resultError': '✖ Result of {name} (error)',
       'report.outside': "Files outside the working folder can't be shown.",
       'report.openTab': 'Open in new tab',
+      'report.reveal': 'Show in folder',
+      'report.revealTitle': 'Open the file manager with this file selected',
       'report.close': 'Close',
       'report.clickToShow': 'Click to show the report',
 
