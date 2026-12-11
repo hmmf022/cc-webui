@@ -63,6 +63,7 @@
   // カードで拒否した操作は permission_denied も届くため、赤字の重複表示を避ける。
   const toolUseIdsAskedByCard = new Set();
   let busy = false;
+  let helloSeen = false;
   // claude が止まっている状態。発言すればサーバが起こし直すので、送信は止めない。
   let stopped = false;
   let sessionTitle = '';
@@ -457,6 +458,14 @@
       commands = Array.isArray(ev.commands) ? ev.commands : [];
     },
     webui_hello(ev) {
+      // 接続が一瞬切れるとブラウザが自動で繋ぎ直し、サーバは会話全体を送り直す。そのまま足すと二重に並ぶ。
+      // 画面と内部の状態を消して描き直すと消し漏れで表示がずれるため、読み込み直す（書きかけは beforeunload で残る）。
+      if (helloSeen) {
+        events.close();
+        location.reload();
+        return;
+      }
+      helloSeen = true;
       // スマホ幅ではフォルダ名（パスの最後）だけを出す。全体は title で見られる。
       cwdEl.replaceChildren(
         el('span', 'full-only', ev.cwd),
