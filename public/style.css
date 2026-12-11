@@ -283,6 +283,11 @@ button.candidate {
   font-size: 13px;
   font-weight: 400;
 }
+/* 新しい会話の入力欄の下に並べる、最近使ったフォルダ。長いパスは狭い画面で折り返す。 */
+.recent-dirs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 760px; margin-top: 8px; }
+.recent-dirs[hidden] { display: none; }
+.recent-dirs .hint { margin: 0; }
+.recent-dirs button.candidate { text-align: left; overflow-wrap: anywhere; }
 button.candidate:hover { border-color: var(--accent); color: var(--accent); filter: none; }
 /* 会話の一覧。1 件を題名の行と「状態 · 最終更新 · 作業フォルダ」の行で出す。 */
 ul.sessions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }

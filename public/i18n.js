@@ -98,6 +98,7 @@
 
       'dash.subtitle': '会話の一覧',
       'dash.newHeading': '新しい会話',
+      'dash.recentDirs': '最近使ったフォルダ:',
       'dash.newButton': '新しい会話',
       'dash.cwdPlaceholder': '作業フォルダ（絶対パス）',
       'dash.addHeading': 'ターミナルの会話を追加',
@@ -295,6 +296,7 @@
 
       'dash.subtitle': 'Conversations',
       'dash.newHeading': 'New conversation',
+      'dash.recentDirs': 'Recent folders:',
       'dash.newButton': 'New conversation',
       'dash.cwdPlaceholder': 'Working folder (absolute path)',
       'dash.addHeading': 'Add a terminal conversation',

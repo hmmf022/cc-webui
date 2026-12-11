@@ -61,9 +61,31 @@
     }
   };
 
+  // 最近使った作業フォルダを新しい順に最大 5 件。ゴミ箱の会話も、フォルダはまた使うことがあるため含める。
+  const renderRecentDirs = (all) => {
+    const dirs = [];
+    for (const s of [...all].sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))) {
+      if (s.cwd && !dirs.includes(s.cwd)) dirs.push(s.cwd);
+      if (dirs.length === 5) break;
+    }
+    const box = $('recent-dirs');
+    box.replaceChildren(box.firstElementChild);
+    for (const dir of dirs) {
+      const b = el('button', 'candidate', dir);
+      b.type = 'button';
+      b.addEventListener('click', () => {
+        $('new-cwd').value = dir;
+        $('new-cwd').focus();
+      });
+      box.appendChild(b);
+    }
+    box.hidden = dirs.length === 0;
+  };
+
   // 一覧とゴミ箱は見出しのボタンで切り替える。どちらも同じ一覧（サーバから丸ごと届く）を振り分けて出す。
   const render = (all) => {
     lastSessions = all;
+    renderRecentDirs(all);
     const trashed = all.filter((s) => s.trashed);
     const sessions = showTrash ? trashed : all.filter((s) => !s.trashed);
     $('view-active').textContent = t('dash.viewActive', { n: all.length - trashed.length });
