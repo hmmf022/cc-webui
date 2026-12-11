@@ -76,7 +76,7 @@ node server.js /path/to/project --lan --allow-host devbox   # 名前で開くと
 |---|---|---|
 | `PORT` | `8787` | 待ち受けるポート。`-p` を指定したときはそちらを使う |
 | `WEBUI_IDLE_STOP_SECONDS` | `600` | タブを閉じて使われていない会話の `claude` を止めるまでの秒数。止めても次の発言で再開する。バックグラウンド作業が動いている間は止めない |
-| `WEBUI_DATA_DIR` | `~/.local/share/cc-webui/sessions` | この画面だけの記録（下記）を置く場所 |
+| `WEBUI_DATA_DIR` | `~/.local/share/cc-webui/sessions` | この画面だけの記録（下記）を置く場所。許可の問い合わせを受ける Unix ソケットもここに作るため、パスは 88 バイトまで（英数字なら 88 文字、日本語は 1 文字 3 バイトなので 29 文字ほど。ポートが 5 桁なら 1 バイト減る）。超えると起動時に理由を出して止まる |
 | `WEBUI_OPEN_FOLDER` | `1` | `0` にすると [開く]・[フォルダで表示] を出さず、サーバも受け付けない。`--lan` のときは指定に関係なく使えない |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code の設定フォルダ。会話の保存ファイルをここの `projects/` から読む |
 
@@ -112,6 +112,7 @@ node server.js /path/to/project --lan --allow-host devbox   # 名前で開くと
 - `127.0.0.1` だけで待ち受ける。`--lan` のときは全アドレスで待ち受けるが、接続元はプライベートアドレスと Tailscale の範囲に、Host はそのマシンのアドレスと `--allow-host` の名前に限る
 - 起動のたびに作る合言葉（URL の `?t=`）がないと使えない。ブラウザには localStorage に保存する
 - POST は Origin を確かめる。Host も確かめる（DNS リバインディング対策）
+- Claude Code からの許可の問い合わせは、データフォルダ内の Unix ソケット（`600`）で受ける。合言葉は使わず、同じマシンの他のユーザーは接続できない
 - 画面は CSP で自分のサーバ以外のスクリプト・通信を止め、表示は `textContent` だけで組み立てる（`innerHTML` を使わない）
 - 埋め込む HTML 報告は sandbox 付きで表示する。報告の中のスクリプトは動くが、この画面・Cookie・保存領域・API には触れられない。配信するのはその会話の作業フォルダの中のファイルだけ
 - 報告の中から CDN のライブラリや外部画像を読むことは止めていない（グラフ描画などのため）

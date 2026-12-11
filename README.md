@@ -78,7 +78,7 @@ node server.js /path/to/project --lan --allow-host devbox   # to open it by name
 |---|---|---|
 | `PORT` | `8787` | Port to listen on. `-p` takes precedence |
 | `WEBUI_IDLE_STOP_SECONDS` | `600` | Seconds before the `claude` process of a conversation with no open tab is stopped. It resumes on the next message. Not stopped while background tasks are running |
-| `WEBUI_DATA_DIR` | `~/.local/share/cc-webui/sessions` | Where this UI's own records (see below) are stored |
+| `WEBUI_DATA_DIR` | `~/.local/share/cc-webui/sessions` | Where this UI's own records (see below) are stored. The Unix socket that receives permission requests is also created here, so the path must be at most 88 bytes (88 ASCII characters; one byte less with a 5-digit port). A longer path stops the server at startup with the reason |
 | `WEBUI_OPEN_FOLDER` | `1` | Set to `0` to hide [Open] and [Show in folder] and have the server refuse them. Always off with `--lan`, regardless of this setting |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's config folder. Conversation files are read from its `projects/` |
 
@@ -114,6 +114,7 @@ It is meant for a single user.
 - Listens on `127.0.0.1` only. With `--lan` it listens on all addresses, but only accepts clients with private or Tailscale addresses, and only the machine's own addresses and `--allow-host` names as the Host
 - Requires a token generated at each startup (`?t=` in the URL). The browser keeps it in localStorage
 - POST requests are checked by Origin; the Host header is also checked (against DNS rebinding)
+- Permission requests from Claude Code arrive on a Unix socket (`600`) in the data folder. No token is used, and other users on the same machine cannot connect
 - The pages use a CSP that blocks scripts and connections other than this server, and are built with `textContent` only (no `innerHTML`)
 - Embedded HTML reports are shown in a sandbox. Their scripts run, but cannot touch this UI, cookies, storage or the API. Only files inside the conversation's working folder are served
 - Reports may still load CDN libraries and external images (e.g. for charts)
