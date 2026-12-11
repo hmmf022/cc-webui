@@ -67,9 +67,10 @@
   let sessionCwd = '';
   let fileToken = '';
   let openFolderEnabled = false;
-  // Write/Edit で書かれた HTML。結果が成功で返ってきたら埋め込む。tool_use_id → パス。
+  // Write/Edit で書かれた HTML と、Write で作られた Markdown。結果が成功で返ってきたら埋め込む。tool_use_id → パス。
   const pendingHtmlWrites = new Map();
-  const HTML_PATH = /^[^\s`'"<>|]+\.html?$/i;
+  const HTML_PATH = /^[^\s`'"<>|]+\.(html?|md|markdown)$/i;
+  const MARKDOWN_FILE = /\.(md|markdown)$/i;
 
   // 作業フォルダの外は配信しないので、相対パスにできないものは null。
   const toRelative = (p) => {
@@ -107,6 +108,18 @@
     }
     head.appendChild(close);
     card.appendChild(head);
+    // Markdown は返答と同じ整形器で組み立てる（スクリプトは動かないので iframe で隔離しなくてよい）。
+    if (MARKDOWN_FILE.test(relative)) {
+      const body = el('div', 'report-md');
+      card.appendChild(body);
+      fetch(url)
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+          body.appendChild(window.renderMarkdown(await res.text()));
+        })
+        .catch((err) => body.appendChild(el('div', 'error-line', t('report.loadFailed', { detail: err.message }))));
+      return card;
+    }
     const frameWrap = el('div', 'report-frame');
     const frame = document.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
@@ -566,8 +579,12 @@
             continue;
           }
           const target = block.input && block.input.file_path;
-          if ((block.name === 'Write' || block.name === 'Edit') && typeof target === 'string' && /\.html?$/i.test(target)) {
-            pendingHtmlWrites.set(block.id, target);
+          // Markdown は README や docs の書き換えのたびに挟まらないよう新規作成（Write）だけにし、
+          // Claude のメモリなど作業フォルダの外のファイルは黙って出さない。
+          if (typeof target === 'string') {
+            const html = (block.name === 'Write' || block.name === 'Edit') && /\.html?$/i.test(target);
+            const markdown = block.name === 'Write' && MARKDOWN_FILE.test(target) && toRelative(target) !== null;
+            if (html || markdown) pendingHtmlWrites.set(block.id, target);
           }
           const wrap = entry('tool');
           wrap.appendChild(collapsible(`${summarizeInput(block.name, block.input)}`, JSON.stringify(block.input, null, 2)));

@@ -324,6 +324,7 @@ li.status-stopped .state { color: var(--muted); }
 .report-close { padding: 2px 12px; background: transparent; color: var(--muted); border: 1px solid var(--border); font-weight: 400; }
 /* 高さは右下のつまみで変えられる。 */
 .report-frame { resize: vertical; overflow: hidden; height: 600px; min-height: 120px; border-radius: 8px; }
+.report-md { overflow: auto; max-height: 600px; padding: 4px 8px; }
 /* 報告は自分の背景色を指定しないことが多く、透明だと暗い画面で読めないため白地に置く。 */
 .report-frame iframe { width: 100%; height: 100%; border: 0; background: #fff; }
 
