@@ -204,7 +204,30 @@ const summaryOf = (session) => ({
   createdAt: session.meta.createdAt,
   updatedAt: session.meta.updatedAt,
   trashed: Boolean(session.meta.trashedAt),
+  transcriptMissing: Boolean(session.transcriptMissing),
 });
+
+// cc-webui の外で起きた変化（会話記録が消えた・ターミナルで続けて更新された）は届かないため、
+// ダッシュボードを開いたときにディスクを見直す。状態が変わるたびには見ない（会話が多いと重いため）。
+function refreshFromDisk() {
+  let changed = false;
+  for (const session of sessions.values()) {
+    if (!session.meta.hasConversation) continue;
+    const file = store.findTranscript(session.id, session.cwd);
+    if (Boolean(session.transcriptMissing) !== !file) {
+      session.transcriptMissing = !file;
+      changed = true;
+    }
+    if (!file) continue;
+    const modified = fs.statSync(file).mtime.toISOString();
+    if (modified > session.meta.updatedAt) {
+      session.meta.updatedAt = modified;
+      store.saveMeta(session.meta);
+      changed = true;
+    }
+  }
+  return changed;
+}
 
 const listSessions = () => [...sessions.values()].map(summaryOf).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
 
@@ -540,6 +563,8 @@ const server = http.createServer(async (req, res) => {
       Connection: 'keep-alive',
     });
     res.write(`data: ${JSON.stringify({ type: 'config', defaultDir: DEFAULT_DIR, openFolder: OPEN_FOLDER })}\n\n`);
+    // 見直して変わったものは、ほかに開いているダッシュボードにも送る。
+    if (refreshFromDisk()) notifyDashboard();
     res.write(`data: ${JSON.stringify({ type: 'sessions', sessions: listSessions() })}\n\n`);
     if (rateLimits) res.write(limitsMessage());
     dashboardClients.add(res);

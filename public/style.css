@@ -319,6 +319,7 @@ ul.sessions .session-title { padding-right: 180px; }
 li.status-permission .state, li.status-question .state { color: var(--warn); font-weight: 600; }
 li.status-responding .state { color: var(--ok); }
 li.status-stopped .state { color: var(--muted); }
+.badge.missing { color: var(--warn); border-color: currentColor; }
 .badge { margin-left: 8px; font-size: 12px; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 0 8px; }
 
 /* 埋め込んだ報告 */

@@ -83,6 +83,11 @@
       link.rel = 'noopener noreferrer';
       title.appendChild(link);
       if (s.origin === 'added') title.appendChild(el('span', 'badge', t('dash.terminal')));
+      if (s.transcriptMissing) {
+        const missing = el('span', 'badge missing', t('dash.transcriptMissing'));
+        missing.title = t('dash.transcriptMissingTitle');
+        title.appendChild(missing);
+      }
       const meta = el('div', 'session-meta');
       const cwd = el('span', 'cwd', s.cwd);
       if (openFolderEnabled) {
