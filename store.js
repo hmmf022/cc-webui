@@ -156,9 +156,12 @@ function detectFolderCandidates(id) {
 // <task-notification> や <command-name>、[Request interrupted by user] などは Claude Code が差し込む行で、
 // 本人の発言ではない。中断は画面側の記録（中断しました）で表す。
 // [Image: source: …] は、発言に入れた画像の控えの場所を claude が書き足す行（添付は別に出す）。
+// タグは会話記録に実際に出てくるものに限る。'<' だけで見ると、HTML などで始まる本人の発言まで消える。
+// pasted_content はターミナルで貼り付けた本人の発言だが、タグごと生で出るため隠す。
+const INJECTED_TAG = /^<(task-notification|system-reminder|attachments|pasted_content|command-(name|message|args)|local-command-(caveat|stdout|stderr)|bash-(input|stdout|stderr))[\s>]/;
 const isInjectedText = (text) => {
   const t = text.trimStart();
-  return t.startsWith('<') || t.startsWith('[Request interrupted') || t.startsWith('[Image: source:');
+  return INJECTED_TAG.test(t) || t.startsWith('[Request interrupted') || t.startsWith('[Image: source:');
 };
 
 // Claude Code 内部ファイルの行を、画面が受け取る stream-json と同じ形のイベントに変換する。
