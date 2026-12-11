@@ -392,7 +392,9 @@ function cancelPendingPermissions(session, message) {
 setInterval(() => {
   const now = Date.now();
   for (const session of sessions.values()) {
+    // バックグラウンド作業は動いている間ストリームに何も出さないことがあり、止めると作業ごと終わるため待つ。
     if (isRunning(session) && !session.turnActive && session.pendingPermissions.size === 0
+      && session.backgroundTasks.length === 0
       && session.clients.size === 0 && now - session.lastActivity > IDLE_STOP_MS) {
       stopProcess(session, 'idle');
     }
