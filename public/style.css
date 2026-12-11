@@ -72,6 +72,16 @@ header .title { font-weight: 600; letter-spacing: -0.01em; }
    それぞれの長さに応じて縮め、はみ出す分は省略記号にする。 */
 header > * { flex-shrink: 0; white-space: nowrap; }
 header > .meta, header > .limits { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* スマホ幅では、文字の部分を幅 0 まで縮めても、ボタンと間隔だけで画面幅を超えるため、間隔と余白を詰める。 */
+/* 作業フォルダと利用上限は、スマホ幅では短い形（フォルダ名だけ・5h:3% 週:8%）に切り替える。
+   [開く]（スマホからは --lan で使うため元々出ない）と [ツール] はスマホでは使わないため隠し、その幅を文字に回す。 */
+header .short-only { display: none; }
+@media (max-width: 480px) {
+  header { gap: 8px; padding: 0 12px; }
+  header #open-folder, header #toggle-tools { display: none; }
+  header .full-only { display: none; }
+  header .short-only { display: inline; }
+}
 #theme-toggle {
   width: 32px;
   height: 32px;

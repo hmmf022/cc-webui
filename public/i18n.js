@@ -14,6 +14,8 @@
 
       'limits.fiveHour': '5時間',
       'limits.week': '週',
+      'limits.fiveHourShort': '5h',
+      'limits.weekShort': '週',
       'limits.reset': 'リセット済み',
       'limits.until': '{pct}%（{time} まで）',
       'limits.asOf': '・{time} 時点',
@@ -215,6 +217,8 @@
 
       'limits.fiveHour': '5-hour',
       'limits.week': 'Weekly',
+      'limits.fiveHourShort': '5h',
+      'limits.weekShort': 'w',
       'limits.reset': 'reset',
       'limits.until': '{pct}% (until {time})',
       'limits.asOf': '· as of {time}',
