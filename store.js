@@ -65,20 +65,17 @@ function loadAllMeta() {
   return metas;
 }
 
-// サブエージェントの報告がメッセージとして届いた後などに、claude が何もしないターン（API を呼ばず発言もない）を
-// 1 回流すことがある。画面に出す中身がないので残さない。中断は num_turns が 0 でも印を出すため success に限る。
-const isEmptyTurnResult = (event) => event.type === 'result' && event.subtype === 'success' && event.num_turns === 0;
-
+// num_turns は、画面が「何もしなかったターン」の行を出さない判定に使う（app.js の result）。
+// そうしたターンでも /compact のように金額が増えることがあり、合計金額のために結果自体は残す。
 function compactUiEvent(event) {
   if (event.type === 'result') {
-    return { type: 'result', subtype: event.subtype, duration_ms: event.duration_ms, total_cost_usd: event.total_cost_usd };
+    return { type: 'result', subtype: event.subtype, duration_ms: event.duration_ms, total_cost_usd: event.total_cost_usd, num_turns: event.num_turns };
   }
   return event;
 }
 
 function appendUiEvent(id, event) {
   if (!UI_EVENT_TYPES.has(event.type)) return;
-  if (isEmptyTurnResult(event)) return;
   ensureDir(sessionDir(id));
   const line = JSON.stringify({ ...compactUiEvent(event), ts: new Date().toISOString() });
   fs.appendFileSync(path.join(sessionDir(id), 'ui-events.jsonl'), line + '\n', { mode: 0o600 });

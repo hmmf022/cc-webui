@@ -572,7 +572,9 @@
     result(ev) {
       const seconds = ev.duration_ms ? (ev.duration_ms / 1000).toFixed(1) : '-';
       const label = interruptRequested && ev.subtype === 'error_during_execution' ? t('chat.interrupted') : ev.subtype;
-      // claude が何もしないターンを流すことがある（store.js の isEmptyTurnResult と同じ判定）。行は出さず、状態だけ戻す。
+      // claude は API を呼ばないターン（num_turns 0）を流すことがある。サブエージェントの報告が届いた後の
+      // 空のターンや /context・/compact で、出す中身がないので行は出さず、状態と合計金額だけ反映する。
+      // 中断は num_turns が 0 でも印を出すため success に限る。
       const emptyTurn = ev.subtype === 'success' && ev.num_turns === 0;
       if (!emptyTurn) append(el('div', 'entry system', `— ${label} / ${seconds}s`));
       if (ev.webui_context_window) contextWindow = ev.webui_context_window;
