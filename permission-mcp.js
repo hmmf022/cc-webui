@@ -14,7 +14,7 @@ const send = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 
 // fetch(undici) はレスポンスヘッダ待ちが既定 300 秒で打ち切られ、ブラウザで回答を
 // 放置すると拒否扱いになるため使わない。http.request は既定でタイムアウトしない。
-function askServer(args) {
+function askServer(args, onRequest) {
   return new Promise((resolve, reject) => {
     const body = JSON.stringify(args);
     const req = http.request(
@@ -48,18 +48,24 @@ function askServer(args) {
       },
     );
     req.on('error', reject);
+    onRequest(req);
     req.end(body);
   });
 }
+
+// claude が待ちきれずに取り消した問い合わせ（MCP の時間切れなど）。接続を切ると server.js 側がカードを閉じる。
+const inFlight = new Map();
 
 async function handleToolCall(msg) {
   const args = (msg.params && msg.params.arguments) || {};
   let decision;
   try {
-    decision = await askServer(args);
+    decision = await askServer(args, (req) => inFlight.set(msg.id, req));
   } catch (e) {
     decision = { behavior: 'deny', message: messages.msg(messages.serverLang(), 'claude.askFailed', { detail: e.message }) };
   }
+  // 取り消し済みなら claude はもう待っていないので返さない。
+  if (!inFlight.delete(msg.id)) return;
   send({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: JSON.stringify(decision) }] } });
 }
 
@@ -104,6 +110,13 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     });
   } else if (msg.method === 'tools/call') {
     handleToolCall(msg);
+  } else if (msg.method === 'notifications/cancelled') {
+    const id = msg.params && msg.params.requestId;
+    const req = inFlight.get(id);
+    if (req) {
+      inFlight.delete(id);
+      req.destroy();
+    }
   } else if (msg.method === 'ping') {
     send({ jsonrpc: '2.0', id: msg.id, result: {} });
   } else if (msg.id !== undefined) {
