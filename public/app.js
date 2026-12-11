@@ -522,6 +522,9 @@
   events.onmessage = (message) => {
     const ev = JSON.parse(message.data);
     if (ev.type === 'limits') return window.renderRateLimits(ev);
+    // サブエージェント内の発言とツール結果は本体の会話に並べない。再読み込み時は会話記録の
+    // サイドチェーンとして飛ばしているので、応答中の表示もそれに揃える。
+    if ((ev.type === 'assistant' || ev.type === 'user') && ev.parent_tool_use_id) return;
     const handler = handlers[ev.type];
     if (handler) handler(ev);
   };
