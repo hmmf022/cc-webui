@@ -32,6 +32,13 @@ function saveMeta(meta) {
   fs.renameSync(tmp, file);
 }
 
+// 完全に削除するときに、この画面だけの記録（meta.json と ui-events.jsonl）を消す。
+// Claude Code の会話記録は消さないので、session_id で一覧に戻せる。
+function deleteSessionRecords(id) {
+  if (!isValidSessionId(id)) return;
+  fs.rmSync(sessionDir(id), { recursive: true, force: true });
+}
+
 // 使用量の枠はアカウント全体の値なので、会話ごとではなく1つだけ持つ。
 // 会話の一覧は会話の ID の形をした名前しか読まないため、同じフォルダに置いても混ざらない。
 const limitsFile = () => path.join(DATA_DIR, 'rate-limits.json');
@@ -310,6 +317,7 @@ module.exports = {
   isValidSessionId,
   isDirectory,
   saveMeta,
+  deleteSessionRecords,
   loadAllMeta,
   saveRateLimits,
   loadRateLimits,

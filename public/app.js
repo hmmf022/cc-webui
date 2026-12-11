@@ -636,7 +636,8 @@
     webui_exit(ev) {
       stopped = true;
       if (ev.intentional) {
-        append(el('div', 'entry system', ev.reason === 'shutdown' ? t('chat.stoppedShutdown') : t('chat.stoppedIdle')));
+        const key = { shutdown: 'chat.stoppedShutdown', trash: 'chat.stoppedTrash' }[ev.reason] || 'chat.stoppedIdle';
+        append(el('div', 'entry system', t(key)));
       } else {
         const reason = ev.error || `code=${ev.code} signal=${ev.signal}`;
         append(el('div', 'entry error-line', t('chat.exited', { reason })));

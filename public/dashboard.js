@@ -22,6 +22,9 @@
   };
 
   let openFolderEnabled = false;
+  let showTrash = false;
+  let lastSessions = [];
+  const BUSY = ['responding', 'permission', 'question'];
 
   const chatUrl = (id) => `/chat?s=${encodeURIComponent(id)}`;
 
@@ -43,9 +46,33 @@
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   };
 
-  const render = (sessions) => {
+  const actionButton = (label, onClick) => {
+    const b = el('button', 'plain small card-action', label);
+    b.type = 'button';
+    b.addEventListener('click', onClick);
+    return b;
+  };
+
+  const runAction = async (action, id) => {
+    try {
+      await post(`/api/sessions/${action}`, { id });
+    } catch (err) {
+      $('status').textContent = t('dash.actionFailed', { detail: err.message });
+    }
+  };
+
+  // 一覧とゴミ箱は見出しのボタンで切り替える。どちらも同じ一覧（サーバから丸ごと届く）を振り分けて出す。
+  const render = (all) => {
+    lastSessions = all;
+    const trashed = all.filter((s) => s.trashed);
+    const sessions = showTrash ? trashed : all.filter((s) => !s.trashed);
+    $('view-active').textContent = t('dash.viewActive', { n: all.length - trashed.length });
+    $('view-trash').textContent = t('dash.viewTrash', { n: trashed.length });
+    $('view-active').setAttribute('aria-pressed', String(!showTrash));
+    $('view-trash').setAttribute('aria-pressed', String(showTrash));
     list.replaceChildren();
     $('empty').hidden = sessions.length > 0;
+    $('empty').textContent = showTrash ? t('dash.trashEmpty') : t('dash.empty');
     // 1 件を「題名」と「状態 · 最終更新 · 作業フォルダ」の 2 行で出す（狭い画面では作業フォルダを 3 行目に下ろす）。
     for (const s of sessions) {
       const item = el('li', `status-${s.status}`);
@@ -72,7 +99,23 @@
         cwd.append(' ', open);
       }
       meta.append(el('span', 'state', STATUS_LABELS[s.status] || s.status), el('span', 'time', formatTime(s.updatedAt)), cwd);
-      item.append(title, meta);
+      const actions = el('div', 'card-actions');
+      if (showTrash) {
+        actions.append(
+          actionButton(t('dash.restore'), () => runAction('restore', s.id)),
+          actionButton(t('dash.delete'), () => {
+            if (window.confirm(t('dash.deleteConfirm', { title: link.textContent }))) runAction('delete', s.id);
+          }),
+        );
+      } else {
+        const trash = actionButton(t('dash.trash'), () => runAction('trash', s.id));
+        if (BUSY.includes(s.status)) {
+          trash.disabled = true;
+          trash.title = t('dash.trashBusy');
+        }
+        actions.append(trash);
+      }
+      item.append(title, meta, actions);
       list.appendChild(item);
     }
   };
@@ -103,6 +146,13 @@
     $('status').textContent = t('conn.lost');
     window.Auth.watch(events);
   };
+
+  const switchView = (trash) => {
+    showTrash = trash;
+    render(lastSessions);
+  };
+  $('view-active').addEventListener('click', () => switchView(false));
+  $('view-trash').addEventListener('click', () => switchView(true));
 
   $('new-form').addEventListener('submit', async (e) => {
     e.preventDefault();

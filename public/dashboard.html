@@ -46,9 +46,15 @@
     </section>
 
     <section class="panel">
-      <h2 data-i18n="dash.listHeading"></h2>
+      <div class="list-head">
+        <h2 data-i18n="dash.listHeading"></h2>
+        <div class="view-switch">
+          <button id="view-active" type="button" aria-pressed="true"></button>
+          <button id="view-trash" type="button" aria-pressed="false"></button>
+        </div>
+      </div>
       <ul id="sessions" class="sessions"></ul>
-      <p id="empty" class="hint" hidden data-i18n="dash.empty"></p>
+      <p id="empty" class="hint" hidden></p>
     </section>
   </main>
   <script src="/auth.js"></script>

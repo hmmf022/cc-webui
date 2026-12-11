@@ -304,6 +304,18 @@ ul.sessions a::after { content: ''; position: absolute; inset: 0; border-radius:
   .session-meta .cwd { flex-basis: 100%; }
   .session-meta .cwd::before { content: none; }
 }
+.list-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.list-head h2 { margin: 0; }
+/* 操作のボタンはカードの右上に置き、カード全体に広げたリンクより上に出す。 */
+.card-actions { position: absolute; top: 8px; right: 10px; z-index: 1; display: flex; gap: 6px; }
+.card-actions button { font-size: 12px; padding: 0 8px; line-height: 1.6; }
+.card-actions button:disabled { background: transparent; opacity: 0.45; }
+ul.sessions .session-title { padding-right: 180px; }
+/* スマホ幅では題名の幅を残すため、ボタンをカードの下の行に下ろす。 */
+@media (max-width: 480px) {
+  .card-actions { position: relative; top: auto; right: auto; justify-content: flex-end; margin-top: 6px; }
+  ul.sessions .session-title { padding-right: 0; }
+}
 li.status-permission .state, li.status-question .state { color: var(--warn); font-weight: 600; }
 li.status-responding .state { color: var(--ok); }
 li.status-stopped .state { color: var(--muted); }

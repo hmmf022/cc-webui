@@ -203,6 +203,7 @@ const summaryOf = (session) => ({
   status: statusOf(session),
   createdAt: session.meta.createdAt,
   updatedAt: session.meta.updatedAt,
+  trashed: Boolean(session.meta.trashedAt),
 });
 
 const listSessions = () => [...sessions.values()].map(summaryOf).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
@@ -321,7 +322,7 @@ function startProcess(session) {
   });
 }
 
-// reason は画面に出す停止理由（'idle' = 使われていない、'shutdown' = サーバ停止）。
+// reason は画面に出す停止理由（'idle' = 使われていない、'shutdown' = サーバ停止、'trash' = ゴミ箱に移した）。
 function stopProcess(session, reason) {
   if (!isRunning(session)) return Promise.resolve();
   session.stopping = reason;
@@ -588,6 +589,41 @@ const server = http.createServer(async (req, res) => {
     } catch (e) {
       return deny(res, 500, e.message);
     }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end('{}');
+  }
+
+  // ゴミ箱。移す・戻すは meta の trashedAt だけを変え、一覧の並び（最終更新）は動かさない。
+  // 応答中・許可待ちの会話は作業の途中で止まらないよう移させない。移すときは待機中の claude を止める。
+  // 完全に削除するのはゴミ箱にある会話だけで、消すのはこの画面の記録だけ（Claude Code の会話記録は残す）。
+  const TRASH_ACTIONS = { '/api/sessions/trash': 'trash', '/api/sessions/restore': 'restore', '/api/sessions/delete': 'delete' };
+  if (req.method === 'POST' && TRASH_ACTIONS[url.pathname]) {
+    if (!checkBrowserPost(req, res)) return;
+    let body;
+    try {
+      body = await readJsonBody(req, 64 * 1024);
+    } catch (e) {
+      return deny(res, 400, 'bad body');
+    }
+    const session = sessions.get(typeof body.id === 'string' ? body.id : '');
+    if (!session) return deny(res, 404, 'no such session');
+    const action = TRASH_ACTIONS[url.pathname];
+    if (action === 'trash') {
+      if (['responding', 'permission', 'question'].includes(statusOf(session))) return deny(res, 409, msg(langOf(req), 'err.busyCannotTrash'));
+      session.meta.trashedAt = new Date().toISOString();
+      store.saveMeta(session.meta);
+      await stopProcess(session, 'trash');
+    } else if (action === 'restore') {
+      delete session.meta.trashedAt;
+      store.saveMeta(session.meta);
+    } else {
+      if (!session.meta.trashedAt) return deny(res, 409, 'not in trash');
+      await stopProcess(session, 'trash');
+      for (const client of session.clients) client.end();
+      sessions.delete(session.id);
+      store.deleteSessionRecords(session.id);
+    }
+    notifyDashboard();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end('{}');
   }
