@@ -6,6 +6,7 @@ const MESSAGES = {
   ja: {
     'log.noDefaultDir': '作業フォルダが存在しません: {dir}',
     'log.listenFailed': '待ち受けに失敗しました: {detail}',
+    'log.socketPathTooLong': 'データフォルダのパスが長く、内部の接続口（Unix ソケット、107 バイトまで）を作れません: {path}\nWEBUI_DATA_DIR に短いパスを指定すると起動できます',
     'log.defaultDir': '既定の作業フォルダ: {dir}',
     'log.url': '開く URL:          {url}',
     'log.badArg': '引数が正しくありません: {arg}\n使い方: node server.js [作業フォルダ] [-p|--port <番号>] [--lan [--allow-host <名前>]...]',
@@ -37,6 +38,7 @@ const MESSAGES = {
   en: {
     'log.noDefaultDir': 'Working folder does not exist: {dir}',
     'log.listenFailed': 'Failed to listen: {detail}',
+    'log.socketPathTooLong': 'The data folder path is too long for the internal Unix socket (107 bytes max): {path}\nSet a shorter WEBUI_DATA_DIR to start',
     'log.defaultDir': 'Default working folder: {dir}',
     'log.url': 'Open this URL:          {url}',
     'log.badArg': 'Invalid argument: {arg}\nUsage: node server.js [working folder] [-p|--port <number>] [--lan [--allow-host <name>]...]',

@@ -50,6 +50,11 @@ if (!/^\d{1,5}$/.test(PORT_TEXT) || Number(PORT_TEXT) < 1 || Number(PORT_TEXT) >
   exitWith('log.badPort', { port: PORT_TEXT });
 }
 const PORT = Number(PORT_TEXT);
+// permission-mcp.js からの問い合わせは、ポートではなくデータフォルダ（0700）内の Unix ソケットで受ける。
+// 合言葉を claude の引数で渡すと同じマシンの他のユーザーに ps で見え、環境変数で渡すと claude が実行する
+// コマンドにも渡るため、秘密を持たずにフォルダとソケットの権限で守る。ブラウザは Unix ソケットに接続できない。
+const INTERNAL_SOCKET = store.internalSocketPath(PORT);
+if (Buffer.byteLength(INTERNAL_SOCKET) > 107) exitWith('log.socketPathTooLong', { path: INTERNAL_SOCKET });
 const LAN = ARGS.lan;
 for (const name of ARGS.allowHosts) {
   if (!LAN) exitWith('log.allowHostNeedsLan');
@@ -61,8 +66,6 @@ const TOKEN = crypto.randomBytes(24).toString('hex');
 // 報告の HTML を iframe で見せるための、ファイル読み取り専用の合言葉。iframe の URL は報告内のスクリプトから
 // 読めるため、送信や許可の操作ができる TOKEN とは分けておく。
 const FILE_TOKEN = crypto.randomBytes(24).toString('hex');
-// permission-mcp.js 専用。ブラウザ用と分け、ブラウザ側から許可の問い合わせを偽装できないようにする。
-const INTERNAL_TOKEN = crypto.randomBytes(24).toString('hex');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 // /send で断るコマンド。/clear 系は claude の会話 ID を変える。/help・/status は claude -p では使えない。
 const CLEAR_COMMAND = /^\s*\/(clear|reset|new)(\s|$)/;
@@ -294,8 +297,7 @@ function startProcess(session) {
             command: process.execPath,
             args: [path.join(__dirname, 'permission-mcp.js')],
             env: {
-              WEBUI_PORT: String(PORT),
-              WEBUI_INTERNAL_TOKEN: INTERNAL_TOKEN,
+              WEBUI_SOCKET: INTERNAL_SOCKET,
               WEBUI_SESSION_ID: session.id,
             },
           },
@@ -893,34 +895,6 @@ async function handleRequest(req, res) {
     return res.end();
   }
 
-  // permission-mcp.js からの問い合わせ。ブラウザの回答が届くまでレスポンスを保留する。
-  if (req.method === 'POST' && url.pathname === '/internal/permission') {
-    // ブラウザからの POST には必ず Origin が付く。付いていれば内部呼び出しではない。
-    if (req.headers.origin !== undefined) return deny(res, 403, 'not internal');
-    if (!tokenMatches(req.headers['x-webui-internal-token'], INTERNAL_TOKEN)) return deny(res, 403, 'bad token');
-    const session = sessions.get(req.headers['x-webui-session-id'] || '');
-    if (!session) return deny(res, 404, 'no such session');
-
-    let body;
-    try {
-      body = await readJsonBody(req, 1024 * 1024);
-    } catch (e) {
-      return deny(res, 400, 'bad body');
-    }
-    const id = crypto.randomUUID();
-    const input = body.input && typeof body.input === 'object' ? body.input : {};
-    const decided = new Promise((resolve) => session.pendingPermissions.set(id, { resolve, input, toolName: body.tool_name, toolUseId: body.tool_use_id }));
-    broadcast(session, { type: 'webui_permission', id, tool_name: body.tool_name, tool_use_id: body.tool_use_id, input });
-    notifyDashboard();
-    // claude 側が中断・終了して問い合わせが消えたら、カードを閉じる。
-    res.on('close', () => answerPermission(session, id, null));
-
-    const decision = await decided;
-    if (decision === null || res.writableEnded || res.destroyed) return;
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify(decision));
-  }
-
   // 作業フォルダ内のファイル配信（報告 HTML の埋め込み用）。報告内の相対パス（画像・CSS）が解決できるよう、
   // クエリではなくパスで /files/<FILE_TOKEN>/<会話ID>/<作業フォルダからの相対パス> と受ける。
   if (req.method === 'GET' && url.pathname.startsWith('/files/')) {
@@ -951,14 +925,42 @@ async function handleRequest(req, res) {
   deny(res, 404, 'not found');
 }
 
+// permission-mcp.js からの問い合わせ（Unix ソケット側）。ブラウザの回答が届くまでレスポンスを保留する。
+async function handleInternalRequest(req, res) {
+  if (req.method !== 'POST' || req.url !== '/internal/permission') return deny(res, 404, 'not found');
+  const session = sessions.get(req.headers['x-webui-session-id'] || '');
+  if (!session) return deny(res, 404, 'no such session');
+
+  let body;
+  try {
+    body = await readJsonBody(req, 1024 * 1024);
+  } catch (e) {
+    return deny(res, 400, 'bad body');
+  }
+  const id = crypto.randomUUID();
+  const input = body.input && typeof body.input === 'object' ? body.input : {};
+  const decided = new Promise((resolve) => session.pendingPermissions.set(id, { resolve, input, toolName: body.tool_name, toolUseId: body.tool_use_id }));
+  broadcast(session, { type: 'webui_permission', id, tool_name: body.tool_name, tool_use_id: body.tool_use_id, input });
+  notifyDashboard();
+  // claude 側が中断・終了して問い合わせが消えたら、カードを閉じる。
+  res.on('close', () => answerPermission(session, id, null));
+
+  const decision = await decided;
+  if (decision === null || res.writableEnded || res.destroyed) return;
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  return res.end(JSON.stringify(decision));
+}
+
 // 処理中の例外を放っておくと未処理の reject で node ごと終わり、動いている会話がすべて止まる。
-const server = http.createServer((req, res) => {
-  handleRequest(req, res).catch((err) => {
+const serve = (handler) => (req, res) => {
+  handler(req, res).catch((err) => {
     console.error(err);
     if (res.headersSent) res.destroy();
     else deny(res, 500, 'internal error');
   });
-});
+};
+const server = http.createServer(serve(handleRequest));
+const internalServer = http.createServer(serve(handleInternalRequest));
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -978,17 +980,30 @@ const CONTENT_TYPES = {
 };
 const contentTypeOf = (file) => CONTENT_TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
 
-server.on('error', (err) => {
+const listenFailed = (err) => {
   console.error(msg(serverLang(), 'log.listenFailed', { detail: err.message }));
   process.exit(1);
-});
+};
+server.on('error', listenFailed);
+internalServer.on('error', listenFailed);
 
 // 保存済みの会話を一覧に戻す。claude は起動せず、発言されたときに --resume で起こす。
 for (const meta of store.loadAllMeta()) {
   if (store.isValidSessionId(meta.id) && typeof meta.cwd === 'string') registerSession(meta, null);
 }
 
+// ソケットは、同じポートで待ち受けられた（＝同じポートの別のサーバが動いていない）ときだけ作る。
+// 残っているのは前回の異常終了の分なので消す。umask で、作った瞬間から本人だけが接続できるようにする。
 server.listen(PORT, HOST, () => {
+  store.ensureDataDir();
+  try {
+    fs.unlinkSync(INTERNAL_SOCKET);
+  } catch (e) {
+    // 無ければよい
+  }
+  const umask = process.umask(0o177);
+  internalServer.listen(INTERNAL_SOCKET);
+  process.umask(umask);
   console.log(msg(serverLang(), 'log.defaultDir', { dir: DEFAULT_DIR }));
   console.log(msg(serverLang(), 'log.url', { url: `http://localhost:${PORT}/?t=${TOKEN}` }));
   if (LAN) {
@@ -1008,6 +1023,7 @@ async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   server.close();
+  internalServer.close();
   for (const res of dashboardClients) res.end();
   for (const session of sessions.values()) {
     for (const res of session.clients) res.end();

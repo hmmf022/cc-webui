@@ -43,8 +43,13 @@ function deleteSessionRecords(id) {
 // 会話の一覧は会話の ID の形をした名前しか読まないため、同じフォルダに置いても混ざらない。
 const limitsFile = () => path.join(DATA_DIR, 'rate-limits.json');
 
+const ensureDataDir = () => fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+
+// permission-mcp.js からの問い合わせを受ける Unix ソケット。ポートごとに分け、同じフォルダで2つ起動しても混ざらない。
+const internalSocketPath = (port) => path.join(DATA_DIR, `internal-${port}.sock`);
+
 function saveRateLimits(limits) {
-  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  ensureDataDir();
   const tmp = `${limitsFile()}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(limits), { mode: 0o600 });
   fs.renameSync(tmp, limitsFile());
@@ -317,6 +322,8 @@ function rebuildHistory(meta) {
 }
 
 module.exports = {
+  ensureDataDir,
+  internalSocketPath,
   isValidSessionId,
   isDirectory,
   saveMeta,

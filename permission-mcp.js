@@ -7,8 +7,8 @@ const http = require('http');
 const readline = require('readline');
 const messages = require('./messages');
 
-const PORT = Number(process.env.WEBUI_PORT);
-const INTERNAL_TOKEN = process.env.WEBUI_INTERNAL_TOKEN || '';
+// server.js はデータフォルダ内の Unix ソケットで待つ。他のユーザーはフォルダの権限で入れないため、合言葉は使わない。
+const SOCKET = process.env.WEBUI_SOCKET || '';
 
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 
@@ -19,15 +19,13 @@ function askServer(args, onRequest) {
     const body = JSON.stringify(args);
     const req = http.request(
       {
-        host: '127.0.0.1',
-        port: PORT,
+        socketPath: SOCKET,
         path: '/internal/permission',
         method: 'POST',
         headers: {
-          Host: `127.0.0.1:${PORT}`,
+          Host: 'localhost',
           'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(body),
-          'X-WebUI-Internal-Token': INTERNAL_TOKEN,
           'X-WebUI-Session-Id': process.env.WEBUI_SESSION_ID || '',
         },
       },
