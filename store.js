@@ -197,6 +197,23 @@ function readPeerMessagesSince(file, offset) {
   }
 }
 
+// スラッシュコマンドは、打った行が <command-name>/context</command-name>… の形の発言として残る。
+// 応答中の画面では打ったままの行が出ているので、再読み込みでも「/context 引数」の形に戻して出す。
+function slashCommandText(text) {
+  const name = /<command-name>([^<]*)<\/command-name>/.exec(text);
+  if (!name) return null;
+  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text);
+  return [name[1].trim(), args ? args[1].trim() : ''].filter(Boolean).join(' ');
+}
+
+// コマンドの出力（/context など）は system の local_command として <local-command-stdout> に包んで残る。
+// 応答中の画面では Claude の発言として流れてくるので、同じ形にする。
+function localCommandOutput(record) {
+  if (record.type !== 'system' || record.subtype !== 'local_command' || typeof record.content !== 'string') return null;
+  const text = record.content.replace(/<\/?local-command-(stdout|stderr)>/g, '').trim();
+  return text ? { type: 'assistant', message: { content: [{ type: 'text', text }] }, ts: record.timestamp || '' } : null;
+}
+
 function transcriptToEvents(file) {
   const events = [];
   for (const record of readJsonLines(file)) {
@@ -205,7 +222,13 @@ function transcriptToEvents(file) {
       events.push(peer);
       continue;
     }
-    if (record.isSidechain || record.isMeta) continue;
+    // 圧縮の要約は、本人の発言ではなく Claude に渡す引き継ぎ文。
+    if (record.isSidechain || record.isMeta || record.isCompactSummary) continue;
+    const output = localCommandOutput(record);
+    if (output) {
+      events.push(output);
+      continue;
+    }
     if (!record.message || (record.type !== 'user' && record.type !== 'assistant')) continue;
     const content = record.message.content;
     const ts = record.timestamp || '';
@@ -217,7 +240,10 @@ function transcriptToEvents(file) {
       if (Array.isArray(content)) events.push({ type: 'assistant', message: { content, usage: record.message.usage }, ts });
       continue;
     }
-    if (typeof content === 'string') {
+    const command = typeof content === 'string' ? slashCommandText(content) : null;
+    if (command) {
+      events.push({ type: 'webui_user', text: command, ts });
+    } else if (typeof content === 'string') {
       if (!isInjectedText(content)) events.push({ type: 'webui_user', text: content, ts });
     } else if (Array.isArray(content)) {
       const texts = content.filter((b) => b.type === 'text' && !isInjectedText(b.text)).map((b) => b.text);
