@@ -75,7 +75,7 @@ node server.js /path/to/project --lan --allow-host devbox   # to open it by name
 | Variable | Default | Description |
 |---|---|---|
 | `PORT` | `8787` | Port to listen on. `-p` takes precedence |
-| `WEBUI_IDLE_STOP_SECONDS` | `600` | Seconds before the `claude` process of a conversation with no open tab is stopped. It resumes on the next message |
+| `WEBUI_IDLE_STOP_SECONDS` | `600` | Seconds before the `claude` process of a conversation with no open tab is stopped. It resumes on the next message. Not stopped while background tasks are running |
 | `WEBUI_DATA_DIR` | `~/.local/share/cc-webui/sessions` | Where this UI's own records (see below) are stored |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's config folder. Conversation files are read from its `projects/` |
 

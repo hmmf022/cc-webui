@@ -73,7 +73,7 @@ node server.js /path/to/project --lan --allow-host devbox   # 名前で開くと
 | 変数 | 既定値 | 内容 |
 |---|---|---|
 | `PORT` | `8787` | 待ち受けるポート。`-p` を指定したときはそちらを使う |
-| `WEBUI_IDLE_STOP_SECONDS` | `600` | タブを閉じて使われていない会話の `claude` を止めるまでの秒数。止めても次の発言で再開する |
+| `WEBUI_IDLE_STOP_SECONDS` | `600` | タブを閉じて使われていない会話の `claude` を止めるまでの秒数。止めても次の発言で再開する。バックグラウンド作業が動いている間は止めない |
 | `WEBUI_DATA_DIR` | `~/.local/share/cc-webui/sessions` | この画面だけの記録（下記）を置く場所 |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code の設定フォルダ。会話の保存ファイルをここの `projects/` から読む |
 
