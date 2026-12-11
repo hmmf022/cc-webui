@@ -15,9 +15,10 @@ The UI is shown in English or Japanese, following your browser's language settin
 - **Messages between sessions**: When sessions talk to each other with SendMessage (for example, a planner and an implementer), messages received are shown as "From <session>" and messages sent as "→ To <session>", with the full text. Note that in auto mode, Claude Code may block a reply to another session unless you have told that session it may reply
 - **Interrupt**: Stop a response with the Stop button or Esc (same as Esc in the terminal)
 - **Dashboard**: Lists conversations and opens each one in its own tab. "Waiting for permission", "waiting for your answer" and "responding" are shown in the list and in the tab title
+- **Open the working folder**: [Open] on a card in the conversation list or in the conversation header opens the working folder in the file manager. Local mode only; hidden with `--lan`. Tested on WSL (Explorer). Not tested on macOS (`open`) or Linux (`xdg-open`)
 - **Add terminal conversations**: Enter a `session_id` to add a conversation started in the terminal and continue it. The original working folder is detected automatically; if it cannot be determined, candidates are offered
 - **Resume**: After a server restart, past exchanges (including permission cards, durations and interruption markers) are shown and you can continue from where you left off
-- **Embedded HTML reports**: `.html` files written by Claude are displayed inside the conversation. You can also open one by clicking an `xxx.html` path in a reply
+- **Embedded HTML and Markdown reports**: `.html` files written by Claude are displayed inside the conversation. New `.md` files created by Claude are rendered there too (only inside the working folder; not on edits). You can also open one by clicking an `xxx.html` or `xxx.md` path in a reply. [Show in folder] opens the file manager with that file selected
 - **Diff (PR-style)**: The Diff button in a conversation's header shows the git changes in its working folder like GitHub's pull request page — from the branch point to uncommitted work, in Split or Unified view, with a Commits tab to step through one commit at a time. It refreshes automatically when a response ends
 - **Comments on the diff**: Click a line number (Shift-click for a range) to comment on it. Collect comments and send them together (Send all), or send one right away (Send now). They are sent to Claude as a message with the file, lines and code attached; if Claude is responding, they are sent when it finishes
 - **Usage limits**: The header of the conversation and the dashboard shows how much of the 5-hour and weekly limits is used and when each resets, turning yellow when the limit is near and red when it is reached. The value is updated with each reply; after a restart, the last value is shown with the time it was received
@@ -77,6 +78,7 @@ node server.js /path/to/project --lan --allow-host devbox   # to open it by name
 | `PORT` | `8787` | Port to listen on. `-p` takes precedence |
 | `WEBUI_IDLE_STOP_SECONDS` | `600` | Seconds before the `claude` process of a conversation with no open tab is stopped. It resumes on the next message. Not stopped while background tasks are running |
 | `WEBUI_DATA_DIR` | `~/.local/share/cc-webui/sessions` | Where this UI's own records (see below) are stored |
+| `WEBUI_OPEN_FOLDER` | `1` | Set to `0` to hide [Open] and [Show in folder] and have the server refuse them. Always off with `--lan`, regardless of this setting |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's config folder. Conversation files are read from its `projects/` |
 
 ## What is stored
@@ -113,6 +115,7 @@ It is meant for a single user.
 - Embedded HTML reports are shown in a sandbox. Their scripts run, but cannot touch this UI, cookies, storage or the API. Only files inside the conversation's working folder are served
 - Reports may still load CDN libraries and external images (e.g. for charts)
 - The diff view runs read-only git commands without a shell, and only accepts branch names and commit IDs that actually exist
+- Opening the working folder only opens a registered conversation's working folder or a file inside it. Files are checked by their real path to be inside the working folder. The program is started without a shell. With `--lan` the feature is turned off on the server (it would open on the server machine's screen, letting remote devices start a program there)
 
 ## Limitations
 
