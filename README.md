@@ -8,7 +8,7 @@ The UI is shown in English or Japanese, following your browser's language settin
 
 ## Features
 
-- **Chat**: Replies are rendered as Markdown. Tool calls and their results are hidden by default; the Tools button in the header shows them collapsed. While Claude is responding, a spinner and the running tool are shown at the end of the conversation
+- **Chat**: Replies are rendered as Markdown. Tool calls and their results are hidden by default; the Tools button in the header shows them collapsed. While Claude is responding, a spinner and the running tool are shown at the end of the conversation. Running subagents and background commands are listed below the input box (two or more are collapsed into a count that opens on click)
 - **Attachments**: Paste an image into the input box (Ctrl+V), drop files onto the page, or choose them with the 📎 button. Images and PDFs are included in the message itself, so Claude sees them without reading a file; other files (Excel, etc.) are passed as paths for Claude to open. Every attachment is also saved in the working folder's `.cc-webui/uploads/`, so it can be handed to another session or looked at again later
 - **Approve in the browser**: Runs in auto mode and shows a permission card only for actions that need confirmation. Answer with Allow / Deny
 - **Questions and plans**: When Claude asks a question (AskUserQuestion), pick from the choices or type your own answer. A plan from plan mode is shown formatted; approve it, or send it back with what should change
