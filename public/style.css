@@ -126,9 +126,35 @@ details pre {
   line-height: 1.6;
 }
 .system { color: var(--muted); font-size: 13px; }
+/* スラッシュコマンドの候補。入力欄の上に重ねて出す。 */
+.slash-menu {
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  bottom: calc(100% - 8px);
+  z-index: 5;
+  max-height: 260px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+}
+.slash-menu[hidden] { display: none; }
+.slash-item { display: flex; gap: 12px; align-items: baseline; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
+.slash-item[aria-selected="true"] { background: var(--bg); outline: 1px solid var(--accent); }
+/* 引数の例が長いと説明が見えなくなるため、名前の側は幅の半分までで切る。 */
+.slash-name { flex: 0 1 auto; max-width: 50%; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); font-size: 13px; white-space: nowrap; }
+.slash-hint { color: var(--muted); }
+.slash-desc { flex: 1 1 0; color: var(--muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .error-line { color: var(--danger); font-size: 13px; white-space: pre-wrap; }
 
 form#form {
+  position: relative;
   display: flex;
   gap: 8px;
   width: 100%;

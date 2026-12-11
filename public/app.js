@@ -9,6 +9,8 @@
   const log = document.getElementById('log');
   const form = document.getElementById('form');
   const input = document.getElementById('input');
+  // 補完に出すスラッシュコマンド（サーバが claude に問い合わせた一覧）。
+  let commands = [];
   const sendButton = document.getElementById('send');
   const cwdEl = document.getElementById('cwd');
   const statusEl = document.getElementById('status');
@@ -449,6 +451,9 @@
       if (ev.from && ev.name) peerNames.set(ev.from, ev.name);
       append(peerCard('peer-in', t('peer.from', { name: ev.name || t('peer.unknown') }), ev.body));
     },
+    webui_commands(ev) {
+      commands = Array.isArray(ev.commands) ? ev.commands : [];
+    },
     webui_hello(ev) {
       cwdEl.textContent = ev.cwd;
       cwdEl.title = ev.cwd;
@@ -459,6 +464,7 @@
       sessionTitle = ev.title || '';
       stopped = !ev.running;
       if (ev.contextWindow) contextWindow = ev.contextWindow;
+      commands = Array.isArray(ev.commands) ? ev.commands : [];
       renderContext();
       updateStatus();
     },
@@ -787,10 +793,87 @@
     e.preventDefault();
     addFiles([...e.dataTransfer.files]);
   });
+  // スラッシュコマンドの補完。入力が「/名前」だけで、カーソルが末尾にあるあいだ、候補を入力欄の上に出す。
+  // 名前の先頭が一致するものを先に、途中に含むものを後に並べる。
+  const slashMenu = document.getElementById('slash-menu');
+  let slashItems = [];
+  let slashIndex = 0;
+  const closeSlashMenu = () => {
+    slashMenu.hidden = true;
+    slashItems = [];
+    input.removeAttribute('aria-activedescendant');
+  };
+  const highlightSlash = () => {
+    [...slashMenu.children].forEach((li, i) => li.setAttribute('aria-selected', String(i === slashIndex)));
+    const active = slashMenu.children[slashIndex];
+    if (active) {
+      active.scrollIntoView({ block: 'nearest' });
+      input.setAttribute('aria-activedescendant', active.id);
+    }
+  };
+  const acceptSlash = (i) => {
+    const command = slashItems[i];
+    if (!command) return;
+    input.value = `/${command.name} `;
+    input.setSelectionRange(input.value.length, input.value.length);
+    closeSlashMenu();
+    input.focus();
+  };
+  const updateSlashMenu = () => {
+    const m = /^\/(\S*)$/.exec(input.value);
+    if (!m || input.selectionStart !== input.value.length || commands.length === 0) return closeSlashMenu();
+    const q = m[1].toLowerCase();
+    const starts = commands.filter((c) => c.name.toLowerCase().startsWith(q));
+    const contains = commands.filter((c) => !c.name.toLowerCase().startsWith(q) && c.name.toLowerCase().includes(q));
+    slashItems = [...starts, ...contains];
+    if (slashItems.length === 0) return closeSlashMenu();
+    slashIndex = 0;
+    slashMenu.replaceChildren(...slashItems.map((c, i) => {
+      const li = el('li', 'slash-item');
+      li.id = `slash-${i}`;
+      li.setAttribute('role', 'option');
+      const name = el('span', 'slash-name', `/${c.name}`);
+      if (c.argumentHint) name.appendChild(el('span', 'slash-hint', ` ${c.argumentHint}`));
+      li.append(name, el('span', 'slash-desc', c.description));
+      li.title = `/${c.name}${c.argumentHint ? ` ${c.argumentHint}` : ''}\n${c.description}`;
+      // 押した瞬間に入力欄からフォーカスが外れて候補が閉じないよう、mousedown で受ける。
+      li.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        acceptSlash(i);
+      });
+      return li;
+    }));
+    slashMenu.hidden = false;
+    highlightSlash();
+  };
+  input.addEventListener('input', updateSlashMenu);
+  input.addEventListener('blur', closeSlashMenu);
+
   input.addEventListener('keydown', (e) => {
+    // 候補が出ているあいだは、↑↓ で選び、Enter・Tab で入れ、Esc で閉じる（Esc で応答を止めない）。
+    if (!slashMenu.hidden && !e.isComposing) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        slashIndex = (slashIndex + (e.key === 'ArrowDown' ? 1 : -1) + slashItems.length) % slashItems.length;
+        highlightSlash();
+        return;
+      }
+      if ((e.key === 'Enter' && !e.ctrlKey && !e.metaKey) || e.key === 'Tab') {
+        e.preventDefault();
+        acceptSlash(slashIndex);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeSlashMenu();
+        return;
+      }
+    }
     // IME 変換確定の Enter で送信しないよう、Ctrl/Cmd+Enter のみ送信にする。
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) {
       e.preventDefault();
+      closeSlashMenu();
       send();
     }
   });

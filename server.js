@@ -263,6 +263,20 @@ const isRunning = (session) => session.proc !== null && session.proc.exitCode ==
 
 // ターミナルの auto モードと同じく、確認が要る操作だけ permission-mcp.js 経由でブラウザに聞く。
 // --strict-mcp-config は付けない。作業フォルダやユーザー設定の MCP サーバもターミナルと同じく使えるようにするため。
+// 補完の候補。この画面で断るコマンド（/clear・/help など）は出さない。
+function commandsOf(response) {
+  const list = response && Array.isArray(response.commands) ? response.commands : [];
+  return list
+    .filter((c) => c && typeof c.name === 'string' && c.name !== '')
+    .filter((c) => !CLEAR_COMMAND.test(`/${c.name}`) && !UNAVAILABLE_COMMAND.test(`/${c.name}`))
+    .map((c) => ({
+      name: c.name,
+      // メニュー用の短い説明があればそちらを使う。
+      description: String((typeof c.menuDescription === 'string' && c.menuDescription) || c.description || '').slice(0, 300),
+      argumentHint: typeof c.argumentHint === 'string' ? c.argumentHint.slice(0, 100) : '',
+    }));
+}
+
 function startProcess(session) {
   const proc = spawn(
     'claude',
@@ -291,6 +305,11 @@ function startProcess(session) {
     { cwd: session.cwd, stdio: ['pipe', 'pipe', 'pipe'] },
   );
   session.proc = proc;
+  // 入力欄の補完に使うコマンドの一覧を、発言を待たずに問い合わせる。Agent SDK と同じ stream-json の
+  // 初期化要求で、API は呼ばない（[停止] の中断要求と同じく、ドキュメントにはない）。init の slash_commands は
+  // 1 通目を送るまで届かず説明文もないため使わない。返事が来なければ補完が出ないだけで、会話には影響しない。
+  session.initRequestId = `webui-init-${crypto.randomUUID()}`;
+  proc.stdin.write(JSON.stringify({ type: 'control_request', request_id: session.initRequestId, request: { subtype: 'initialize' } }) + '\n');
   // 届いたメッセージは会話記録から読む。今ある分は読み直し（rebuildHistory）で出ているので、末尾から読む。
   const transcript = store.findTranscript(session.id, session.cwd);
   session.transcriptOffset = transcript ? fs.statSync(transcript).size : 0;
@@ -301,6 +320,13 @@ function startProcess(session) {
   readline.createInterface({ input: proc.stdout }).on('line', (line) => {
     try {
       const event = JSON.parse(line);
+      if (event.type === 'control_response' && event.response && event.response.request_id === session.initRequestId) {
+        session.commands = commandsOf(event.response.response);
+        // 記録には残さない（開き直したときは webui_hello で渡す）。開いているタブにだけ送る。
+        const data = `data: ${JSON.stringify({ type: 'webui_commands', commands: session.commands })}\n\n`;
+        for (const res of session.clients) res.write(data);
+        return;
+      }
       // ターンは init で始まり result で終わる。バックグラウンド作業の完了通知でも
       // 発言なしにターンが始まるため、送信の有無ではなく出力で判定する。
       // 別のセッションから届いたメッセージは、返事より先に出す。claude が会話記録に書くのは
@@ -700,7 +726,7 @@ const server = http.createServer(async (req, res) => {
       'Cache-Control': 'no-store',
       Connection: 'keep-alive',
     });
-    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN, contextWindow: session.meta.contextWindow || null, openFolder: OPEN_FOLDER })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN, contextWindow: session.meta.contextWindow || null, openFolder: OPEN_FOLDER, commands: session.commands || [] })}\n\n`);
     for (const event of ensureHistory(session)) res.write(`data: ${JSON.stringify(event)}\n\n`);
     // ターミナルの会話などはターンの終わり（result）が記録に残らず、再送だけでは応答中のまま見えるため、今の状態を送る。
     res.write(`data: ${JSON.stringify({ type: 'webui_state', responding: session.turnActive, running: isRunning(session), tasks: session.backgroundTasks })}\n\n`);
