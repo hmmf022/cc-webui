@@ -232,16 +232,22 @@
   };
 
   // コンテキストの使用量は、本体の最後の発言の入力側の合計（キャッシュ分を含む）。上限はサーバから受け取る。
+  // 金額は会話全体の累計。result の total_cost_usd は --resume でも前回までの分を引き継いでいる。
   let contextTokens = null;
   let contextWindow = null;
+  let totalCost = null;
   const formatTokens = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
   const renderContext = () => {
-    contextEl.hidden = contextTokens === null;
-    if (contextTokens === null) return;
-    const used = formatTokens(contextTokens);
-    contextEl.textContent = contextWindow
-      ? t('chat.context', { used, total: formatTokens(contextWindow), pct: Math.round((contextTokens / contextWindow) * 100) })
-      : t('chat.contextNoTotal', { used });
+    const parts = [];
+    if (contextTokens !== null) {
+      const used = formatTokens(contextTokens);
+      parts.push(contextWindow
+        ? t('chat.context', { used, total: formatTokens(contextWindow), pct: Math.round((contextTokens / contextWindow) * 100) })
+        : t('chat.contextNoTotal', { used }));
+    }
+    if (totalCost !== null) parts.push(`$${totalCost.toFixed(totalCost < 1 ? 4 : 2)}`);
+    contextEl.hidden = parts.length === 0;
+    contextEl.textContent = parts.join(t('chat.footerSeparator'));
   };
   const setContextUsage = (usage) => {
     if (!usage) return;
@@ -554,13 +560,11 @@
     },
     result(ev) {
       const seconds = ev.duration_ms ? (ev.duration_ms / 1000).toFixed(1) : '-';
-      const cost = typeof ev.total_cost_usd === 'number' ? ` / $${ev.total_cost_usd.toFixed(4)}` : '';
       const label = interruptRequested && ev.subtype === 'error_during_execution' ? t('chat.interrupted') : ev.subtype;
-      append(el('div', 'entry system', `— ${label} / ${seconds}s${cost}`));
-      if (ev.webui_context_window) {
-        contextWindow = ev.webui_context_window;
-        renderContext();
-      }
+      append(el('div', 'entry system', `— ${label} / ${seconds}s`));
+      if (ev.webui_context_window) contextWindow = ev.webui_context_window;
+      if (typeof ev.total_cost_usd === 'number') totalCost = ev.total_cost_usd;
+      renderContext();
       interruptRequested = false;
       setBusy(false);
     },
