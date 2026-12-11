@@ -452,6 +452,17 @@
         if (!log.querySelector('.system.init')) {
           append(el('div', 'entry system init', `model: ${ev.model} / permission: ${ev.permissionMode}`));
         }
+      } else if (ev.subtype === 'compact_boundary') {
+        // 圧縮した直後は次の発言まで usage が来ないため、圧縮後のトークン数で使用量を書き換える。
+        const meta = ev.compact_metadata || {};
+        const known = Number.isFinite(meta.pre_tokens) && Number.isFinite(meta.post_tokens);
+        append(el('div', 'entry system', known
+          ? t('chat.compacted', { pre: formatTokens(meta.pre_tokens), post: formatTokens(meta.post_tokens) })
+          : t('chat.compactedNoTokens')));
+        if (Number.isFinite(meta.post_tokens)) {
+          contextTokens = meta.post_tokens;
+          renderContext();
+        }
       } else if (ev.subtype === 'background_tasks_changed') {
         setTasks(ev.tasks);
       } else if (ev.subtype === 'permission_denied' && !toolUseIdsAskedByCard.has(ev.tool_use_id)) {

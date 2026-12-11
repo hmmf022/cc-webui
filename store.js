@@ -214,6 +214,18 @@ function localCommandOutput(record) {
   return text ? { type: 'assistant', message: { content: [{ type: 'text', text }] }, ts: record.timestamp || '' } : null;
 }
 
+// 圧縮の区切り。応答中に流れる system の compact_boundary と同じ形にする（記録ではキー名が camelCase）。
+function compactBoundary(record) {
+  if (record.type !== 'system' || record.subtype !== 'compact_boundary') return null;
+  const meta = record.compactMetadata || {};
+  return {
+    type: 'system',
+    subtype: 'compact_boundary',
+    compact_metadata: { trigger: meta.trigger, pre_tokens: meta.preTokens, post_tokens: meta.postTokens },
+    ts: record.timestamp || '',
+  };
+}
+
 function transcriptToEvents(file) {
   const events = [];
   for (const record of readJsonLines(file)) {
@@ -224,7 +236,7 @@ function transcriptToEvents(file) {
     }
     // 圧縮の要約は、本人の発言ではなく Claude に渡す引き継ぎ文。
     if (record.isSidechain || record.isMeta || record.isCompactSummary) continue;
-    const output = localCommandOutput(record);
+    const output = localCommandOutput(record) || compactBoundary(record);
     if (output) {
       events.push(output);
       continue;
