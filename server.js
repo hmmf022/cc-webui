@@ -305,6 +305,9 @@ function startProcess(session) {
     { cwd: session.cwd, stdio: ['pipe', 'pipe', 'pipe'] },
   );
   session.proc = proc;
+  // 終わりかけの claude に書くと EPIPE などが出て、聞き手がいなければ node ごと落ちる。
+  // 終了は 'exit' で画面に出すので、書き込みの失敗はここで捨てる。
+  proc.stdin.on('error', () => {});
   // 入力欄の補完に使うコマンドの一覧を、発言を待たずに問い合わせる。Agent SDK と同じ stream-json の
   // 初期化要求で、API は呼ばない（[停止] の中断要求と同じく、ドキュメントにはない）。init の slash_commands は
   // 1 通目を送るまで届かず説明文もないため使わない。返事が来なければ補完が出ないだけで、会話には影響しない。
@@ -519,7 +522,10 @@ function readJsonBody(req, limit) {
     });
     req.on('end', () => {
       try {
-        resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
+        const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+        // 呼び出し側は body.xxx を読むため、null や配列は受け付けない。
+        if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new Error('not an object');
+        resolve(body);
       } catch (e) {
         reject(e);
       }
@@ -543,13 +549,27 @@ function checkBrowserPost(req, res) {
   return true;
 }
 
+// ストリームの 'error' は聞き手がいないと node ごと落とす（権限のないファイル、確認の後に消えたファイルなど）。
+// 開けてから 200 を返すので、開けなければ 404 にできる。
+function sendFile(res, file, headers) {
+  const stream = fs.createReadStream(file);
+  stream.on('open', () => {
+    res.writeHead(200, headers);
+    stream.pipe(res);
+  });
+  stream.on('error', () => {
+    if (res.headersSent) res.destroy();
+    else deny(res, 404, 'not found');
+  });
+}
+
 function findSession(url, res) {
   const session = sessions.get(url.searchParams.get('s') || '');
   if (!session) deny(res, 404, 'no such session');
   return session;
 }
 
-const server = http.createServer(async (req, res) => {
+async function handleRequest(req, res) {
   // DNS リバインディング対策。攻撃者ドメインを 127.0.0.1 に向けられても Host が一致しない。
   if (!hostAllowed(req.headers.host)) return deny(res, 403, 'bad host');
   if (LAN && !remoteAllowed(req.socket.remoteAddress)) return deny(res, 403, 'bad remote');
@@ -558,7 +578,7 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && STATIC_FILES[url.pathname]) {
     const [file, type] = STATIC_FILES[url.pathname];
-    res.writeHead(200, {
+    return sendFile(res, path.join(PUBLIC_DIR, file), {
       'Content-Type': type,
       // claude の出力に HTML が混ざっても実行されないよう、外部読み込みとインラインスクリプトを禁止する。
       // blob: は送る前の添付のサムネイル用。blob の URL はこの画面のスクリプトしか作れない。
@@ -567,7 +587,6 @@ const server = http.createServer(async (req, res) => {
       'Referrer-Policy': 'no-referrer',
       'Cache-Control': 'no-store',
     });
-    return fs.createReadStream(path.join(PUBLIC_DIR, file)).pipe(res);
   }
 
   if (req.method === 'GET' && url.pathname === '/favicon.ico') {
@@ -782,6 +801,9 @@ const server = http.createServer(async (req, res) => {
     if (CLEAR_COMMAND.test(text)) return deny(res, 400, msg(langOf(req), 'err.clearNotSupported'));
     const unavailable = UNAVAILABLE_COMMAND.exec(text);
     if (unavailable) return deny(res, 400, msg(langOf(req), 'err.commandNotAvailable', { command: `/${unavailable[1]}` }));
+    // 止めている最中（ゴミ箱に移した・使われていない）の claude は入力を閉じていて書けないため、終わるのを待って起こし直す。
+    if (isRunning(session) && session.stopping) await new Promise((resolve) => session.proc.once('exit', resolve));
+    if (!sessions.has(session.id)) return deny(res, 404, 'no such session');
     let saved;
     try {
       saved = attachments.save(session.cwd, files);
@@ -909,7 +931,7 @@ const server = http.createServer(async (req, res) => {
     }
     const real = fileInside(session.cwd, relative);
     if (!real) return deny(res, 404, 'not found');
-    res.writeHead(200, {
+    return sendFile(res, real, {
       'Content-Type': contentTypeOf(real),
       // 新しいタブで直接開いた場合も、このアプリと別のオリジン扱いにして API や画面に触れさせない。
       // 報告が CDN のライブラリや外部画像を読めるよう、外部読み込みは止めない（利用者の判断）。
@@ -919,10 +941,18 @@ const server = http.createServer(async (req, res) => {
       'Referrer-Policy': 'no-referrer',
       'Cache-Control': 'no-store',
     });
-    return fs.createReadStream(real).pipe(res);
   }
 
   deny(res, 404, 'not found');
+}
+
+// 処理中の例外を放っておくと未処理の reject で node ごと終わり、動いている会話がすべて止まる。
+const server = http.createServer((req, res) => {
+  handleRequest(req, res).catch((err) => {
+    console.error(err);
+    if (res.headersSent) res.destroy();
+    else deny(res, 500, 'internal error');
+  });
 });
 
 const CONTENT_TYPES = {
