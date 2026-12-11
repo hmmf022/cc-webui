@@ -68,6 +68,7 @@ node server.js /path/to/project --lan --allow-host devbox   # to open it by name
 - Only devices with private addresses (`10.*`, `172.16-31.*`, `192.168.*`) or Tailscale addresses (`100.64-127.*`) can open it
 - To open it by name (e.g. `http://devbox:8787/`), pass that name with `--allow-host`
 - Traffic is unencrypted http. On untrusted networks, open it through Tailscale
+- Only you may use it (see [Terms of use](#terms-of-use))
 
 ## Configuration (environment variables)
 
@@ -92,6 +93,14 @@ This UI only stores what Claude Code's files do not contain:
 Folders are created with mode `700` and files with `600`.
 
 Attachments are saved in the conversation's working folder, under `.cc-webui/uploads/`. A `.cc-webui/.gitignore` containing `*` is created there, so they do not show up in `git status` or commits; the repository's own `.gitignore` and `.git/info/exclude` are not changed. They are not deleted automatically; delete the `.cc-webui` folder when you no longer need them.
+
+## Terms of use
+
+It starts the unmodified `claude` command, signed in with your own Claude account, and shows it in the browser.
+
+- Sign-in is done by `claude` itself. This tool does not read, store, or relay credentials, and does not call the Anthropic API directly
+- Use it only yourself. Anthropic's Consumer Terms prohibit sharing login information and making your account available to anyone else (Section 2). This also applies with `--lan`
+- Check the terms yourself: [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), [Consumer Terms](https://www.anthropic.com/legal/consumer-terms)
 
 ## Security design
 

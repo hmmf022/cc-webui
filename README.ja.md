@@ -66,6 +66,7 @@ node server.js /path/to/project --lan --allow-host devbox   # 名前で開くと
 - 開けるのは、プライベートアドレス（`10.*`・`172.16-31.*`・`192.168.*`）と Tailscale（`100.64-127.*`）の端末だけ
 - 名前（`http://devbox:8787/` など）で開くときは、その名前を `--allow-host` で指定する
 - 通信は暗号化されない http。信用できないネットワークでは Tailscale 経由で開く
+- 使えるのは自分だけ（[利用規約について](#利用規約について)）
 
 ## 設定（環境変数）
 
@@ -90,6 +91,14 @@ node server.js /path/to/project --lan --allow-host devbox   # 名前で開くと
 フォルダは `700`、ファイルは `600` で作ります。
 
 添付は、その会話の作業フォルダの `.cc-webui/uploads/` に保存します。`.cc-webui/.gitignore`（中身は `*`）を作るので、`git status` やコミットには出ません。リポジトリの `.gitignore` や `.git/info/exclude` は書き換えません。自動では消さないので、要らなくなったら `.cc-webui` フォルダごと消してください。
+
+## 利用規約について
+
+自分の Claude アカウントでログインした `claude` コマンドを、改変せずに起動して画面に表示します。
+
+- ログインは `claude` 自身の手順で行う。このツールは認証情報を読まない・保存しない・中継しない。Anthropic の API も直接呼ばない
+- 使うのは自分だけにする。Anthropic の Consumer Terms は、ログイン情報の共有と、アカウントを他人に使わせることを禁じている（第2節）。`--lan` で開くときも同じ
+- 規約に沿うかどうかは各自で確かめる。参照: [Claude Code の Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)・[Consumer Terms](https://www.anthropic.com/legal/consumer-terms)
 
 ## 安全のための作り
 
