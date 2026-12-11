@@ -284,16 +284,27 @@ button.candidate {
   font-weight: 400;
 }
 button.candidate:hover { border-color: var(--accent); color: var(--accent); filter: none; }
-table.sessions { border-collapse: collapse; width: 100%; }
-table.sessions th, table.sessions td { border-bottom: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
-table.sessions th { color: var(--muted); font-weight: 600; font-size: 13px; }
-table.sessions td.state { white-space: nowrap; }
-table.sessions td.cwd, table.sessions td.time { color: var(--muted); font-size: 13px; white-space: nowrap; }
-table.sessions td.cwd { font-family: var(--font-mono); font-size: 12.5px; }
-table.sessions a { text-decoration: none; font-weight: 500; }
-tr.status-permission td.state, tr.status-question td.state { color: var(--warn); font-weight: 600; }
-tr.status-responding td.state { color: var(--ok); }
-tr.status-stopped td.state { color: var(--muted); }
+/* 会話の一覧。1 件を題名の行と「状態 · 最終更新 · 作業フォルダ」の行で出す。 */
+ul.sessions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+ul.sessions li { position: relative; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+ul.sessions li:hover, ul.sessions li:focus-within { border-color: var(--accent); }
+ul.sessions .session-title { overflow-wrap: anywhere; }
+ul.sessions a { text-decoration: none; font-weight: 500; }
+/* スマホでも押しやすいよう、題名のリンクの押せる範囲をカード全体に広げる。 */
+ul.sessions a::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.session-meta { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; margin-top: 2px; color: var(--muted); font-size: 13px; }
+.session-meta > span + span::before { content: '·'; margin-right: 6px; }
+.session-meta .state, .session-meta .time { white-space: nowrap; }
+/* 長いパスは途中でも折り返す。 */
+.session-meta .cwd { font-family: var(--font-mono); font-size: 12.5px; overflow-wrap: anywhere; min-width: 0; }
+/* スマホ幅では作業フォルダを 3 行目に下ろす。 */
+@media (max-width: 480px) {
+  .session-meta .cwd { flex-basis: 100%; }
+  .session-meta .cwd::before { content: none; }
+}
+li.status-permission .state, li.status-question .state { color: var(--warn); font-weight: 600; }
+li.status-responding .state { color: var(--ok); }
+li.status-stopped .state { color: var(--muted); }
 .badge { margin-left: 8px; font-size: 12px; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 0 8px; }
 
 /* 埋め込んだ報告 */

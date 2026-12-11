@@ -4,7 +4,7 @@
   // 一覧の題名やフォルダ名は会話由来の文字列なので textContent でだけ入れる。
   const { token } = window.Auth;
   const $ = (id) => document.getElementById(id);
-  const tbody = $('sessions');
+  const list = $('sessions');
 
   const STATUS_LABELS = {
     permission: t('dash.statusPermission'),
@@ -42,22 +42,22 @@
   };
 
   const render = (sessions) => {
-    tbody.replaceChildren();
+    list.replaceChildren();
     $('empty').hidden = sessions.length > 0;
+    // 1 件を「題名」と「状態 · 最終更新 · 作業フォルダ」の 2 行で出す（狭い画面では作業フォルダを 3 行目に下ろす）。
     for (const s of sessions) {
-      const tr = el('tr', `status-${s.status}`);
-      tr.appendChild(el('td', 'state', STATUS_LABELS[s.status] || s.status));
-      const titleCell = el('td', 'session-title');
+      const item = el('li', `status-${s.status}`);
+      const title = el('div', 'session-title');
       const link = el('a', '', s.title || t('dash.noTitle', { id: s.id.slice(0, 8) }));
       link.href = chatUrl(s.id);
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
-      titleCell.appendChild(link);
-      if (s.origin === 'added') titleCell.appendChild(el('span', 'badge', t('dash.terminal')));
-      tr.appendChild(titleCell);
-      tr.appendChild(el('td', 'cwd', s.cwd));
-      tr.appendChild(el('td', 'time', formatTime(s.updatedAt)));
-      tbody.appendChild(tr);
+      title.appendChild(link);
+      if (s.origin === 'added') title.appendChild(el('span', 'badge', t('dash.terminal')));
+      const meta = el('div', 'session-meta');
+      meta.append(el('span', 'state', STATUS_LABELS[s.status] || s.status), el('span', 'time', formatTime(s.updatedAt)), el('span', 'cwd', s.cwd));
+      item.append(title, meta);
+      list.appendChild(item);
     }
   };
 
