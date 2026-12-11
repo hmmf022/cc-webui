@@ -561,7 +561,9 @@
     result(ev) {
       const seconds = ev.duration_ms ? (ev.duration_ms / 1000).toFixed(1) : '-';
       const label = interruptRequested && ev.subtype === 'error_during_execution' ? t('chat.interrupted') : ev.subtype;
-      append(el('div', 'entry system', `— ${label} / ${seconds}s`));
+      // claude が何もしないターンを流すことがある（store.js の isEmptyTurnResult と同じ判定）。行は出さず、状態だけ戻す。
+      const emptyTurn = ev.subtype === 'success' && ev.num_turns === 0;
+      if (!emptyTurn) append(el('div', 'entry system', `— ${label} / ${seconds}s`));
       if (ev.webui_context_window) contextWindow = ev.webui_context_window;
       if (typeof ev.total_cost_usd === 'number') totalCost = ev.total_cost_usd;
       renderContext();
