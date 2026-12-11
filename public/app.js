@@ -13,6 +13,7 @@
   const cwdEl = document.getElementById('cwd');
   const statusEl = document.getElementById('status');
   const pendingEl = document.getElementById('pending');
+  const tasksEl = document.getElementById('tasks');
   const fileInput = document.getElementById('file-input');
   // 合言葉の入れ直しで他のタブが読み直されても、書きかけの発言が消えないようにする（auth.js）。
   const draftKey = `draft:${sessionId}`;
@@ -192,6 +193,43 @@
     if (activity.parentNode !== log) append(activity);
   }
 
+  // 動いているバックグラウンド作業（サブエージェント・コマンド）。本体のターンが終わっても動き続けるため、
+  // 応答中の印とは別に入力欄の下に出す。会話をさかのぼって読んでいても見えるようにするため。
+  // 件数が増えても縦に伸びないよう、2件以上は件数の1行にまとめ、押すと一覧が開く。
+  let backgroundTasks = [];
+  const tasksDetails = el('details');
+  const tasksSummary = el('summary');
+  const tasksList = el('div', 'tasks-list');
+  tasksDetails.append(tasksSummary, tasksList);
+
+  const taskLabel = (task) => {
+    const desc = task.description || '';
+    if (task.task_type === 'local_agent') return t('chat.taskAgent', { desc, type: task.subagent_type || 'agent' });
+    if (task.task_type === 'local_bash') return t('chat.taskBash', { desc });
+    return t('chat.taskOther', { desc });
+  };
+
+  const taskLine = (text) => {
+    const line = el('div', 'task-line');
+    line.append(el('span', 'spinner'), el('span', 'task-text', text));
+    return line;
+  };
+
+  const setTasks = (tasks) => {
+    backgroundTasks = Array.isArray(tasks) ? tasks : [];
+    tasksEl.hidden = backgroundTasks.length === 0;
+    if (backgroundTasks.length === 1) {
+      tasksEl.replaceChildren(taskLine(taskLabel(backgroundTasks[0])));
+    } else if (backgroundTasks.length > 1) {
+      tasksSummary.replaceChildren(taskLine(t('chat.taskCount', { n: backgroundTasks.length })));
+      tasksList.replaceChildren(...backgroundTasks.map((task) => el('div', 'task-text', taskLabel(task))));
+      if (tasksDetails.parentNode !== tasksEl) tasksEl.replaceChildren(tasksDetails);
+    } else {
+      tasksDetails.open = false;
+      tasksEl.replaceChildren();
+    }
+  };
+
   const setTool = (summary) => {
     currentTool = summary;
     renderActivity();
@@ -362,6 +400,7 @@
     },
     webui_state(ev) {
       stopped = !ev.running;
+      setTasks(ev.tasks);
       setBusy(ev.responding);
     },
     webui_notice(ev) {
@@ -386,6 +425,8 @@
         if (!log.querySelector('.system.init')) {
           append(el('div', 'entry system init', `model: ${ev.model} / permission: ${ev.permissionMode}`));
         }
+      } else if (ev.subtype === 'background_tasks_changed') {
+        setTasks(ev.tasks);
       } else if (ev.subtype === 'permission_denied' && !toolUseIdsAskedByCard.has(ev.tool_use_id)) {
         append(el('div', 'entry error-line', t('chat.blocked', { tool: ev.tool_name, reason: ev.decision_reason || ev.message || '' })));
       }
@@ -514,6 +555,7 @@
         const reason = ev.error || `code=${ev.code} signal=${ev.signal}`;
         append(el('div', 'entry error-line', t('chat.exited', { reason })));
       }
+      setTasks([]);
       setBusy(false);
     },
   };

@@ -510,3 +510,17 @@ body.commit-list-mode .file-tree { display: none; }
 .activity-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spinner { flex-shrink: 0; width: 12px; height: 12px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* 動いているバックグラウンド作業（app.js の setTasks）。入力欄の下に出す。 */
+#tasks { width: 100%; max-width: calc(var(--column) + 40px); margin: -12px auto 0; padding: 0 20px 12px; color: var(--muted); font-size: 13px; }
+#tasks[hidden] { display: none; }
+/* ツールの行の details の枠や等幅フォントは付けない。 */
+#tasks details { border: none; background: none; padding: 0; margin: 0; }
+#tasks summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 4px; font-family: inherit; }
+#tasks summary::before { content: '▸'; }
+#tasks details[open] summary::before { content: '▾'; }
+#tasks summary::-webkit-details-marker { display: none; }
+.task-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.task-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 件数が多くても縦に伸びないよう、5行ほどで止めて一覧の中をスクロールする。 */
+.tasks-list { max-height: calc(13px * 1.7 * 5); overflow-y: auto; padding-left: 32px; }

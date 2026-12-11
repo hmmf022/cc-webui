@@ -133,6 +133,9 @@ function registerSession(meta, history) {
     proc: null,
     turnActive: false,
     stopping: false,
+    // 動いているバックグラウンド作業（サブエージェント・コマンド）。claude が変わるたびに全件を送ってくる。
+    // 再読み込みした画面に今の一覧を出すため、最新のものを持っておく。
+    backgroundTasks: [],
     // ブラウザ再読み込み時に会話を復元できるよう、表示したイベントを保持して再送する。
     // 保存済みの会話は、最初に開かれたときに Claude Code の保存ファイルから組み立てる。
     history,
@@ -278,6 +281,9 @@ function startProcess(session) {
         touchMeta(session, {});
       }
       if (event.type === 'rate_limit_event') updateRateLimits(event.rate_limit_info);
+      if (event.type === 'system' && event.subtype === 'background_tasks_changed') {
+        session.backgroundTasks = Array.isArray(event.tasks) ? event.tasks : [];
+      }
       broadcast(session, event);
       if (event.type === 'result' || (event.type === 'system' && event.subtype === 'init')) notifyDashboard();
     } catch (e) {
@@ -289,6 +295,7 @@ function startProcess(session) {
   });
   proc.on('exit', (code, signal) => {
     session.turnActive = false;
+    session.backgroundTasks = [];
     cancelPendingPermissions(session, msg(claudeLang(session), 'claude.processEnded'));
     broadcast(session, { type: 'webui_exit', code, signal, intentional: session.stopping !== false, reason: session.stopping || undefined });
     notifyDashboard();
@@ -549,7 +556,7 @@ const server = http.createServer(async (req, res) => {
     res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN })}\n\n`);
     for (const event of ensureHistory(session)) res.write(`data: ${JSON.stringify(event)}\n\n`);
     // ターミナルの会話などはターンの終わり（result）が記録に残らず、再送だけでは応答中のまま見えるため、今の状態を送る。
-    res.write(`data: ${JSON.stringify({ type: 'webui_state', responding: session.turnActive, running: isRunning(session) })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'webui_state', responding: session.turnActive, running: isRunning(session), tasks: session.backgroundTasks })}\n\n`);
     if (rateLimits) res.write(limitsMessage());
     session.clients.add(res);
     session.lastActivity = Date.now();
