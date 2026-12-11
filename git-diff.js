@@ -124,6 +124,11 @@ function parseFilePatch(text) {
   let oldNo = 0;
   let newNo = 0;
   for (const line of lines) {
+    // 種類の変わったファイルは2つ分の見出しを持つ（splitPatch）。見出しの行を変更行として数えない。
+    if (line.startsWith('diff --git ')) {
+      hunk = null;
+      continue;
+    }
     if (!hunk) {
       if (line.startsWith('Binary files ') || line === 'GIT binary patch') result.binary = true;
       if (line.startsWith('old mode ')) result.modeChange = line.slice(9);
@@ -156,11 +161,13 @@ function parseFilePatch(text) {
 }
 
 // パッチ全体を「diff --git」ごとに切り分ける。name-status と同じ引数で出すので並び順は一致する。
+// ただし、ファイルとシンボリックリンクの入れ替わり（name-status の T）は、削除と追加の2つが同じ見出しで続けて出る。
+// name-status では1件なので、1つにまとめないとそれ以降のファイルの差分が1つずつずれる。
 function splitPatch(patch) {
   const chunks = [];
   let current = null;
   for (const line of patch.split('\n')) {
-    if (line.startsWith('diff --git ')) {
+    if (line.startsWith('diff --git ') && !(current && current[0] === line)) {
       current = [];
       chunks.push(current);
     }
