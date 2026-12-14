@@ -36,6 +36,41 @@
     if (tab) tab.opener = null;
   });
 
+  // ターンの終わりの行に置く「ここから分岐」。分岐した会話は、ダッシュボードから開くときと同じく別のタブで開く。
+  // ポップアップブロックを避けるため、クリック直後に同期で空タブを開いてから URL を入れる。
+  let lastReplyUuid = null;
+  const forkButton = (uuid) => {
+    const button = el('button', 'plain small fork', t('chat.fork'));
+    button.type = 'button';
+    button.addEventListener('click', async () => {
+      const tab = window.open('', '_blank');
+      let detail = '';
+      try {
+        const res = await fetch(`/api/sessions/fork?${sessionQuery}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-WebUI-Token': token },
+          body: JSON.stringify({ at: uuid }),
+        });
+        if (res.ok) {
+          const url = `/chat?s=${encodeURIComponent((await res.json()).id)}`;
+          if (tab) {
+            tab.opener = null;
+            tab.location.href = url;
+          } else {
+            location.href = url;
+          }
+          return;
+        }
+        detail = `${res.status} ${await res.text()}`;
+      } catch (e) {
+        detail = e.message;
+      }
+      if (tab) tab.close();
+      append(el('div', 'entry error-line', t('chat.forkFailed', { detail })));
+    });
+    return button;
+  };
+
   const openFolderButton = document.getElementById('open-folder');
   // relative を渡すと、そのファイルを選んだ状態でフォルダを開く。
   const openFolder = async (relative) => {
@@ -683,6 +718,7 @@
     },
     assistant(ev) {
       setContextUsage(ev.message.usage);
+      if (ev.uuid) lastReplyUuid = ev.uuid;
       for (const block of ev.message.content || []) {
         if (block.type === 'text' && block.text.trim() !== '') {
           const wrap = entry('assistant', 'Claude');
@@ -736,7 +772,13 @@
       // 空のターンや /context・/compact で、出す中身がないので行は出さず、状態と合計金額だけ反映する。
       // 中断は num_turns が 0 でも印を出すため success に限る。
       const emptyTurn = ev.subtype === 'success' && ev.num_turns === 0;
-      if (!emptyTurn) append(el('div', 'entry system', `— ${label} / ${seconds}s`));
+      if (!emptyTurn) {
+        const line = el('div', 'entry system', `— ${label} / ${seconds}s`);
+        // 最後まで終わったターンだけ分岐できる。中断したターンは道具の途中で切れていることがある。
+        if (ev.subtype === 'success' && lastReplyUuid) line.appendChild(forkButton(lastReplyUuid));
+        append(line);
+      }
+      lastReplyUuid = null;
       if (ev.webui_context_window) contextWindow = ev.webui_context_window;
       if (typeof ev.total_cost_usd === 'number') totalCost = ev.total_cost_usd;
       renderContext();

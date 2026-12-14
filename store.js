@@ -315,8 +315,8 @@ function transcriptToEvents(file, until = null) {
       // 中断後の再開時に Claude Code が穴埋めで書く返答（No response requested. 等）。
       // 再開した位置に出るため中断の印にはならない。中断は画面側の記録（中断しました）で表す。
       if (record.message.model === '<synthetic>') continue;
-      // usage は画面のコンテキスト使用量の表示に使う。
-      if (Array.isArray(content)) events.push({ type: 'assistant', message: { content, usage: record.message.usage }, ts });
+      // usage は画面のコンテキスト使用量の表示に使う。uuid は会話の分岐点に使う。
+      if (Array.isArray(content)) events.push({ type: 'assistant', uuid: record.uuid, message: { content, usage: record.message.usage }, ts });
       continue;
     }
     const command = typeof content === 'string' ? slashCommandText(content) : null;
