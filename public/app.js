@@ -45,6 +45,9 @@
   // ターンの終わりの行に置く「ここから分岐」。分岐した会話は、ダッシュボードから開くときと同じく別のタブで開く。
   // ポップアップブロックを避けるため、クリック直後に同期で空タブを開いてから URL を入れる。
   let lastReplyUuid = null;
+  // 分岐した直後でまだ何も送っていない会話は、Claude Code の会話記録がなく分岐元にできない。
+  // 写したターンにもボタンを出さず、自分で送ったあとのターンから出す（他のタブで送った分は開き直すと出る）。
+  let canFork = true;
   const forkButton = (uuid) => {
     const button = el('button', 'plain small fork', t('chat.fork'));
     button.type = 'button';
@@ -657,6 +660,7 @@
       fileToken = ev.fileToken || '';
       sessionTitle = ev.title || '';
       stopped = !ev.running;
+      canFork = ev.canFork !== false;
       if (ev.contextWindow) contextWindow = ev.contextWindow;
       commands = Array.isArray(ev.commands) ? ev.commands : [];
       models = { models: Array.isArray(ev.models) ? ev.models : [], defaultEfforts: Array.isArray(ev.defaultEfforts) ? ev.defaultEfforts : [] };
@@ -848,7 +852,7 @@
       if (!emptyTurn) {
         const line = el('div', 'entry system', `— ${label} / ${seconds}s`);
         // 最後まで終わったターンだけ分岐できる。中断したターンは道具の途中で切れていることがある。
-        if (ev.subtype === 'success' && lastReplyUuid) line.appendChild(forkButton(lastReplyUuid));
+        if (ev.subtype === 'success' && lastReplyUuid && canFork) line.appendChild(forkButton(lastReplyUuid));
         append(line);
       }
       lastReplyUuid = null;
@@ -968,6 +972,7 @@
       return;
     }
     if (res.ok) {
+      canFork = true;
       input.value = '';
       for (const p of sending) URL.revokeObjectURL(p.url);
       pending = pending.filter((p) => !sending.includes(p));

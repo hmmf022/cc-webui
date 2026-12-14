@@ -956,7 +956,7 @@ async function handleRequest(req, res) {
       'Cache-Control': 'no-store',
       Connection: 'keep-alive',
     });
-    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN, contextWindow: session.meta.contextWindow || null, openFolder: OPEN_FOLDER, commands: session.commands || [], ...modelChoices, model: session.meta.model || '', effort: session.meta.effort || '', seenDefaults: session.meta.seenDefaults || null })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN, contextWindow: session.meta.contextWindow || null, openFolder: OPEN_FOLDER, commands: session.commands || [], ...modelChoices, model: session.meta.model || '', effort: session.meta.effort || '', seenDefaults: session.meta.seenDefaults || null, canFork: Boolean(session.meta.hasConversation) })}\n\n`);
     for (const event of ensureHistory(session)) res.write(`data: ${JSON.stringify(event)}\n\n`);
     // ターミナルの会話などはターンの終わり（result）が記録に残らず、再送だけでは応答中のまま見えるため、今の状態を送る。
     res.write(`data: ${JSON.stringify({ type: 'webui_state', responding: session.turnActive, running: isRunning(session), tasks: session.backgroundTasks })}\n\n`);
