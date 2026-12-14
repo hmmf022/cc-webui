@@ -13,10 +13,12 @@
   <header>
     <a class="title" href="/" data-i18n-title="chat.toDashboard"><span class="full-only">Claude Code</span><span class="short-only">CC</span></a>
     <span id="cwd" class="meta"></span>
-    <button id="open-folder" type="button" class="plain small" hidden data-i18n="chat.openFolder" data-i18n-title="chat.openFolderTitle"></button>
-    <button id="open-diff" type="button" class="plain small" data-i18n="chat.diff"></button>
-    <button id="toggle-tools" type="button" class="plain small" aria-pressed="false" data-i18n="chat.tools" data-i18n-title="chat.toolsTitle"></button>
-    <button id="open-toc" type="button" class="plain small" aria-expanded="false" aria-controls="toc" data-i18n-title="chat.tocTitle"><span class="full-only" data-i18n="chat.toc"></span><span class="short-only" data-i18n="chat.tocShort"></span></button>
+    <span class="header-buttons">
+      <button id="open-folder" type="button" class="plain small" hidden data-i18n="chat.openFolder" data-i18n-title="chat.openFolderTitle"></button>
+      <button id="open-diff" type="button" class="plain small" data-i18n="chat.diff"></button>
+      <button id="toggle-tools" type="button" class="plain small" aria-pressed="false" data-i18n="chat.tools" data-i18n-title="chat.toolsTitle"></button>
+      <button id="open-toc" type="button" class="plain small" aria-expanded="false" aria-controls="toc" data-i18n-title="chat.tocTitle"><span class="full-only" data-i18n="chat.toc"></span><span class="short-only" data-i18n="chat.tocShort"></span></button>
+    </span>
     <span id="status" class="meta"></span>
     <span id="limits" class="limits" hidden></span>
     <button id="theme-toggle" type="button" data-i18n-aria-label="theme.label" aria-pressed="false" data-i18n-title="theme.title">
