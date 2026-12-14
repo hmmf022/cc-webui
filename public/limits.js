@@ -23,14 +23,18 @@
     return w.status && w.status !== 'allowed' ? 'near' : '';
   };
 
+  // リセット時刻は幅を取るため、マウスを乗せたときの title にだけ出す。
   const part = (label, w) => {
     const span = document.createElement('span');
     span.className = 'full-only';
     span.textContent = `${label} `;
     const value = document.createElement('span');
-    value.textContent = expired(w)
-      ? t('limits.reset')
-      : t('limits.until', { pct: Math.round(w.utilization * 100), time: when(new Date(w.resetsAt * 1000)) });
+    if (expired(w)) {
+      value.textContent = t('limits.reset');
+    } else {
+      value.textContent = t('limits.pct', { pct: Math.round(w.utilization * 100) });
+      span.title = t('limits.resetsAt', { time: when(new Date(w.resetsAt * 1000)) });
+    }
     value.className = level(w);
     span.appendChild(value);
     return span;

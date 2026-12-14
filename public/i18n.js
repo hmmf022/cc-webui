@@ -17,7 +17,8 @@
       'limits.fiveHourShort': '5h',
       'limits.weekShort': '週',
       'limits.reset': 'リセット済み',
-      'limits.until': '{pct}%（{time} まで）',
+      'limits.pct': '{pct}%',
+      'limits.resetsAt': '{time} にリセット',
       'limits.asOf': '・{time} 時点',
 
       'chat.diff': '差分',
@@ -242,7 +243,8 @@
       'limits.fiveHourShort': '5h',
       'limits.weekShort': 'w',
       'limits.reset': 'reset',
-      'limits.until': '{pct}% (until {time})',
+      'limits.pct': '{pct}%',
+      'limits.resetsAt': 'Resets {time}',
       'limits.asOf': '· as of {time}',
 
       'chat.diff': 'Diff',
