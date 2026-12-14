@@ -358,6 +358,14 @@ function loadModelChoices() {
   proc.stdin.write(JSON.stringify({ type: 'control_request', request_id: requestId, request: { subtype: 'initialize' } }) + '\n');
 }
 
+// 分岐した会話は、最初の起動で元の会話を分岐点まで写して新しい ID で始める（以後は普通に --resume）。
+// --resume-session-at は --help に載っていない。分岐点の返答（記録の uuid）までで会話を切る。
+function resumeArgs(meta) {
+  if (meta.hasConversation) return ['--resume', meta.id];
+  if (meta.forkFrom) return ['--session-id', meta.id, '--resume', meta.forkFrom.id, '--fork-session', '--resume-session-at', meta.forkFrom.at];
+  return ['--session-id', meta.id];
+}
+
 function startProcess(session) {
   const proc = spawn(
     'claude',
@@ -366,7 +374,7 @@ function startProcess(session) {
       '--input-format', 'stream-json',
       '--output-format', 'stream-json',
       '--verbose',
-      ...(session.meta.hasConversation ? ['--resume', session.id] : ['--session-id', session.id]),
+      ...resumeArgs(session.meta),
       // 選ばなかったものは付けず、ターミナルと同じく設定ファイルの既定で動かす。
       ...(session.meta.model ? ['--model', session.meta.model] : []),
       ...(session.meta.effort ? ['--effort', session.meta.effort] : []),
@@ -731,6 +739,38 @@ async function handleRequest(req, res) {
     if (!settings) return deny(res, 400, 'bad model or effort');
     const session = createNewSession(cwd, settings);
     startProcess(session);
+    notifyDashboard();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ id: session.id }));
+  }
+
+  // 会話を、Claude の返答（記録の uuid）までで分岐する。claude は最初の発言で起動する（送る前に記録は写らない）。
+  if (req.method === 'POST' && url.pathname === '/api/sessions/fork') {
+    if (!checkBrowserPost(req, res)) return;
+    const source = findSession(url, res);
+    if (!source) return;
+    let body;
+    try {
+      body = await readJsonBody(req, 64 * 1024);
+    } catch (e) {
+      return deny(res, 400, 'bad body');
+    }
+    const at = typeof body.at === 'string' ? body.at : '';
+    const file = store.isValidSessionId(at) && source.meta.hasConversation ? store.findTranscript(source.id, source.cwd) : null;
+    const record = file ? store.findAssistantRecord(file, at) : null;
+    if (!record) return deny(res, 400, 'bad fork point');
+    const { model, effort, seenDefaults, contextWindow } = source.meta;
+    const session = createNewSession(source.cwd, {
+      title: source.meta.title ? msg(langOf(req), 'title.forked', { title: source.meta.title }) : '',
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+      ...(seenDefaults ? { seenDefaults } : {}),
+      ...(contextWindow ? { contextWindow } : {}),
+      forkFrom: { id: source.id, at },
+    });
+    store.copyUiEventsUntil(source.id, session.id, record.timestamp || '');
+    // 写した記録から組み立て直す
+    session.history = null;
     notifyDashboard();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ id: session.id }));

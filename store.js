@@ -111,6 +111,24 @@ function readUiEvents(id) {
   return fs.existsSync(file) ? readJsonLines(file) : [];
 }
 
+// 分岐した会話に、分岐したターンの終わりまでの画面用の記録（許可カードの答え・所要時間）を写す。
+// claude が写す会話記録の行は元の時刻のままなので、時刻で並べ直すと元の会話と同じ位置に出る。
+// ターンの終わりは、分岐点の返答の後で最初の result。
+function copyUiEventsUntil(fromId, toId, since) {
+  const events = readUiEvents(fromId);
+  const end = events.find((ev) => ev.type === 'result' && ev.ts >= since);
+  const until = end ? end.ts : since;
+  const lines = events.filter((ev) => ev.ts <= until).map((ev) => JSON.stringify(ev) + '\n');
+  if (lines.length === 0) return;
+  ensureDir(sessionDir(toId));
+  fs.writeFileSync(path.join(sessionDir(toId), 'ui-events.jsonl'), lines.join(''), { mode: 0o600 });
+}
+
+// 会話記録から、本体の会話の Claude の返答の行を uuid で探す（分岐点の確かめに使う）。
+function findAssistantRecord(file, uuid) {
+  return readJsonLines(file).find((r) => r.uuid === uuid && r.type === 'assistant' && !r.isSidechain) || null;
+}
+
 // Claude Code の保存場所のフォルダ名は、作業フォルダのパスの英数字以外を '-' にしたもの（手元 124 件中 122 件で一致を確認。
 // 残り 2 件はフォルダの移動・改名）。日本語などは全部 '-' になるため、別のフォルダが同じ名前になることがある。
 const encodeProjectDir = (cwd) => cwd.replace(/[^a-zA-Z0-9]/g, '-');
@@ -271,9 +289,13 @@ function compactBoundary(record) {
   };
 }
 
-function transcriptToEvents(file) {
+// until を渡すと、その uuid の行までで読むのをやめる（分岐した会話の、最初の発言より前の表示に使う）。
+function transcriptToEvents(file, until = null) {
   const events = [];
+  let reachedEnd = false;
   for (const record of readJsonLines(file)) {
+    if (reachedEnd) break;
+    if (until && record.uuid === until) reachedEnd = true;
     const peer = peerMessage(record);
     if (peer) {
       events.push(peer);
@@ -322,7 +344,10 @@ function rebuildHistory(meta) {
   let notice = null;
   try {
     const file = findTranscript(meta.id, meta.cwd);
+    // 分岐した会話は、最初の発言で claude が記録を写すまで自分の記録がない。それまでは元の会話の記録を分岐点まで出す。
+    const forkSource = !file && !meta.hasConversation && meta.forkFrom ? findTranscript(meta.forkFrom.id, meta.cwd) : null;
     if (file) transcriptEvents = transcriptToEvents(file);
+    else if (forkSource) transcriptEvents = transcriptToEvents(forkSource, meta.forkFrom.at);
     else if (meta.hasConversation) notice = { key: 'noTranscript' };
   } catch (e) {
     notice = { key: 'transcriptError', detail: e.message };
@@ -365,6 +390,8 @@ module.exports = {
   saveRateLimits,
   loadRateLimits,
   appendUiEvent,
+  copyUiEventsUntil,
+  findAssistantRecord,
   findTranscript,
   detectFolderCandidates,
   rebuildHistory,
