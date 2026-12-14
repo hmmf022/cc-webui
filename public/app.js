@@ -623,11 +623,8 @@
         return;
       }
       helloSeen = true;
-      // スマホ幅ではフォルダ名（パスの最後）だけを出す。全体は title で見られる。
-      cwdEl.replaceChildren(
-        el('span', 'full-only', ev.cwd),
-        el('span', 'short-only', ev.cwd.replace(/\/+$/, '').split('/').pop() || ev.cwd),
-      );
+      // ヘッダーを混ませないよう、フォルダ名（パスの最後）だけを出す。全体は title で見られる。
+      cwdEl.textContent = ev.cwd.replace(/\/+$/, '').split('/').pop() || ev.cwd;
       cwdEl.title = ev.cwd;
       sessionCwd = ev.cwd;
       openFolderEnabled = ev.openFolder === true;
