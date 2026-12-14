@@ -459,7 +459,8 @@ function startProcess(session) {
         if (contextWindow) event.webui_context_window = contextWindow;
         // 「既定」が実際に何だったかを、直前の応答で使われた値から覚えておく。画面で「既定」の代わりに出す。
         // effort の既定はモデルごとに違うため、そのとき付けていたモデルの設定ごとに持つ。
-        const transcript = store.findTranscript(session.id, session.cwd);
+        // API を呼ばないターン（/context など、num_turns 0）は返事を記録に残さず、最後の返事が前の起動のものになるため読まない。
+        const transcript = event.num_turns !== 0 ? store.findTranscript(session.id, session.cwd) : null;
         const used = transcript ? store.lastUsedModel(transcript) : null;
         const seen = session.meta.seenDefaults || { model: '', efforts: {} };
         if (used && session.launchedWith.model === '') seen.model = used.model;
