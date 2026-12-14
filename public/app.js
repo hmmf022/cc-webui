@@ -98,6 +98,46 @@
     showTools(on);
   });
 
+  // 発言一覧。開くたびに会話欄に並んでいる自分の発言から作り、押すとその発言まで飛ぶ。
+  // 最近の発言から探すことが多いため、開いたときは一覧の末尾を見せる。
+  const tocButton = document.getElementById('open-toc');
+  const tocEl = document.getElementById('toc');
+  const tocTime = (iso) => (iso === '' ? '' : new Date(iso).toLocaleString(window.I18N.locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
+  const closeToc = () => {
+    tocEl.hidden = true;
+    tocButton.setAttribute('aria-expanded', 'false');
+  };
+  const jumpTo = (wrap) => {
+    wrap.scrollIntoView({ block: 'start' });
+    // 飛んだ先がどれか分かるよう、少しのあいだ目印を付ける。
+    wrap.classList.remove('toc-target');
+    void wrap.offsetWidth;
+    wrap.classList.add('toc-target');
+  };
+  const openToc = () => {
+    const wraps = [...log.querySelectorAll('.entry.user')];
+    tocEl.replaceChildren(...(wraps.length === 0 ? [el('div', 'toc-empty', t('chat.tocEmpty'))] : wraps.map((wrap) => {
+      const item = el('button', 'toc-item');
+      item.type = 'button';
+      item.title = wrap.dataset.summary;
+      item.append(el('span', 'toc-text', wrap.dataset.summary), el('span', 'toc-time', tocTime(wrap.dataset.ts)));
+      item.addEventListener('click', () => {
+        closeToc();
+        jumpTo(wrap);
+      });
+      return item;
+    })));
+    tocEl.hidden = false;
+    tocButton.setAttribute('aria-expanded', 'true');
+    tocEl.scrollTop = tocEl.scrollHeight;
+    const last = tocEl.querySelector('.toc-item:last-child');
+    if (last) last.focus({ preventScroll: true });
+  };
+  tocButton.addEventListener('click', () => (tocEl.hidden ? openToc() : closeToc()));
+  document.addEventListener('click', (e) => {
+    if (!tocEl.hidden && !tocEl.contains(e.target) && !tocButton.contains(e.target)) closeToc();
+  });
+
   const toolNames = new Map();
   const permissionCards = new Map();
   // カードで拒否した操作は permission_denied も届くため、赤字の重複表示を避ける。
@@ -630,6 +670,9 @@
       const files = Array.isArray(ev.attachments) ? ev.attachments : [];
       if (!sessionTitle) sessionTitle = (ev.text.trim().split('\n')[0] || (files[0] ? files[0].name : '')).slice(0, 80);
       const wrap = entry('user', t('chat.you'));
+      // 発言一覧に出す1行と時刻。
+      wrap.dataset.summary = ev.text.split('\n').map((s) => s.trim()).find((s) => s !== '') || files.map((f) => f.name).join(', ');
+      wrap.dataset.ts = ev.ts || '';
       if (ev.text.trim() !== '') wrap.appendChild(el('div', 'text', ev.text));
       if (files.length) wrap.appendChild(attachmentList(files));
       append(wrap);
@@ -925,7 +968,13 @@
   });
   document.addEventListener('keydown', (e) => {
     // 日本語入力の変換中の Esc は変換の取り消しなので、停止に使わない。
-    if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229 && busy) {
+    if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
+    // 発言一覧が開いていれば、応答を止めずに一覧だけ閉じる。
+    if (!tocEl.hidden) {
+      e.preventDefault();
+      closeToc();
+      tocButton.focus();
+    } else if (busy) {
       e.preventDefault();
       interrupt();
     }

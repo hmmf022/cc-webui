@@ -1001,7 +1001,8 @@ async function handleRequest(req, res) {
     const content = attachments.buildContent(text, saved, claudeLang(session));
     const message = { type: 'user', message: { role: 'user', content } };
     // claude の stdout には自分の発言が出てこないため、画面表示用に自分で流す。
-    broadcast(session, { type: 'webui_user', text, attachments: saved.map((a) => ({ path: a.path, name: a.name, kind: a.kind })) });
+    // 時刻は発言一覧に出す。会話記録から読み直したときと揃えるため、送った時刻を付ける。
+    broadcast(session, { type: 'webui_user', text, attachments: saved.map((a) => ({ path: a.path, name: a.name, kind: a.kind })), ts: new Date().toISOString() });
     session.proc.stdin.write(JSON.stringify(message) + '\n');
     res.writeHead(204);
     return res.end();

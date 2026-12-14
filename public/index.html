@@ -10,11 +10,12 @@
 </head>
 <body>
   <header>
-    <span class="title">Claude Code</span>
+    <span class="title chat-title">Claude Code</span>
     <span id="cwd" class="meta"></span>
     <button id="open-folder" type="button" class="plain small" hidden data-i18n="chat.openFolder" data-i18n-title="chat.openFolderTitle"></button>
     <button id="open-diff" type="button" class="plain small" data-i18n="chat.diff"></button>
     <button id="toggle-tools" type="button" class="plain small" aria-pressed="false" data-i18n="chat.tools" data-i18n-title="chat.toolsTitle"></button>
+    <button id="open-toc" type="button" class="plain small" aria-expanded="false" aria-controls="toc" data-i18n="chat.toc" data-i18n-title="chat.tocTitle"></button>
     <span id="status" class="meta"></span>
     <span id="limits" class="limits" hidden></span>
     <button id="theme-toggle" type="button" data-i18n-aria-label="theme.label" aria-pressed="false" data-i18n-title="theme.title">
@@ -22,6 +23,7 @@
       <svg class="moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
     </button>
   </header>
+  <div id="toc" class="toc" hidden></div>
   <main id="log"></main>
   <div id="pending" hidden></div>
   <form id="form">

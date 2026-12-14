@@ -78,7 +78,8 @@ header > .meta, header > .limits { flex-shrink: 1; min-width: 0; overflow: hidde
 header .short-only { display: none; }
 @media (max-width: 480px) {
   header { gap: 8px; padding: 0 12px; }
-  header #open-folder, header #toggle-tools { display: none; }
+  /* チャット画面の題名はタブの題名にも出るため、スマホ幅では隠して発言一覧のボタンに幅を回す。 */
+  header #open-folder, header #toggle-tools, header .chat-title { display: none; }
   /* 状態と利用上限は短い形なら収まるので縮めず、足りない分はフォルダ名の側を省略記号で切る。 */
   header > #status, header > .limits { flex-shrink: 0; }
   header > .limits { gap: 6px; }
@@ -157,6 +158,31 @@ details pre {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
 }
 .slash-menu[hidden] { display: none; }
+/* 発言一覧。ヘッダの下、会話の列の上に重ねて出す。 */
+.toc {
+  position: fixed;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  width: min(var(--column), calc(100vw - 24px));
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+}
+.toc[hidden] { display: none; }
+.toc-item { display: flex; gap: 12px; align-items: baseline; width: 100%; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--fg); font-weight: 400; text-align: left; }
+.toc-item:hover, .toc-item:focus-visible { background: var(--bg); filter: none; }
+.toc-text { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.toc-time { flex-shrink: 0; color: var(--muted); font-size: 12px; }
+.toc-empty { padding: 4px 8px; color: var(--muted); font-size: 13px; }
+.entry.user { scroll-margin-top: 12px; }
+.entry.user.toc-target > :not(.label) { animation: toc-flash 1.6s ease-out; }
+@keyframes toc-flash { from { outline: 2px solid var(--accent); outline-offset: 2px; } to { outline: 2px solid transparent; outline-offset: 2px; } }
 .slash-item { display: flex; gap: 12px; align-items: baseline; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
 .slash-item[aria-selected="true"] { background: var(--bg); outline: 1px solid var(--accent); }
 /* 引数の例が長いと説明が見えなくなるため、名前の側は幅の半分までで切る。 */
