@@ -307,13 +307,19 @@ function commandsOf(response) {
 // モデルを選ばないとき（--model を付けない）の effort の候補にだけ使う。
 const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 let modelChoices = { models: [], defaultEfforts: [] };
+// 一覧は作業フォルダの設定（availableModels）で変わるため、会話の画面とその確かめには、同じフォルダの claude が
+// 返した一覧を使う。共通の一覧（ホームで問い合わせたもの）は、ダッシュボードと、まだ一覧が届いていないフォルダに使う。
+// サーバのメモリにだけ持つ（再起動後は、そのフォルダの会話を起こすまで共通の一覧になる）。
+const folderModelChoices = new Map();
+const choicesFor = (session) => folderModelChoices.get(session.cwd) || modelChoices;
 const effortsOf = (m) => (m.supportsEffort && Array.isArray(m.supportedEffortLevels) ? m.supportedEffortLevels.filter((l) => EFFORT_LEVELS.includes(l)) : []);
 
-function updateModelChoices(response) {
+// cwd を渡すとそのフォルダの一覧、渡さないと共通の一覧を置き換え、それを使う画面にだけ送る。
+function updateModelChoices(response, cwd) {
   const list = response && Array.isArray(response.models) ? response.models.filter((m) => m && typeof m.value === 'string' && m.value !== '') : [];
   if (list.length === 0) return;
   const fallback = list.find((m) => m.value === 'default');
-  modelChoices = {
+  const choices = {
     models: list
       .filter((m) => m.value !== 'default' && !m.value.startsWith('-'))
       .map((m) => ({
@@ -328,27 +334,30 @@ function updateModelChoices(response) {
       })),
     defaultEfforts: fallback ? effortsOf(fallback) : EFFORT_LEVELS,
   };
-  for (const res of dashboardClients) res.write(modelsMessage());
+  if (cwd) folderModelChoices.set(cwd, choices);
+  else modelChoices = choices;
+  if (!cwd) for (const res of dashboardClients) res.write(modelsMessage(choices));
   for (const session of sessions.values()) {
-    for (const res of session.clients) res.write(modelsMessage());
+    if (cwd ? session.cwd !== cwd : folderModelChoices.has(session.cwd)) continue;
+    for (const res of session.clients) res.write(modelsMessage(choices));
   }
 }
 
-const modelsMessage = () => `data: ${JSON.stringify({ type: 'models', ...modelChoices })}\n\n`;
+const modelsMessage = (choices) => `data: ${JSON.stringify({ type: 'models', ...choices })}\n\n`;
 
 // 画面から届いたモデルと effort を、一覧にあるものだけ通す。空は「既定」（付けない）。
 // 引数として claude に渡すため、一覧が取れていないときは既定しか受けない。
-function modelSettingsOf(body) {
+function modelSettingsOf(body, choices) {
   const model = typeof body.model === 'string' ? body.model : '';
   const effort = typeof body.effort === 'string' ? body.effort : '';
-  const choice = modelChoices.models.find((m) => m.value === model);
+  const choice = choices.models.find((m) => m.value === model);
   if (model !== '' && !choice) return null;
-  if (effort !== '' && !(choice ? choice.efforts : modelChoices.defaultEfforts).includes(effort)) return null;
+  if (effort !== '' && !(choice ? choice.efforts : choices.defaultEfforts).includes(effort)) return null;
   return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
 }
 
 // ダッシュボードで新しい会話を始めるときは claude がまだ動いていないため、サーバの起動時に一覧だけ取りに行く。
-// MCP サーバは起こさず、会話も保存しない。会話を起こすたびの応答でも取り直す。
+// MCP サーバは起こさず、会話も保存しない。会話を起こすたびの応答では、そのフォルダの一覧を取り直す。
 function loadModelChoices() {
   const requestId = `webui-models-${crypto.randomUUID()}`;
   const proc = spawn(
@@ -434,7 +443,7 @@ function startProcess(session) {
       const event = JSON.parse(line);
       if (event.type === 'control_response' && event.response && event.response.request_id === session.initRequestId) {
         session.commands = commandsOf(event.response.response);
-        updateModelChoices(event.response.response);
+        updateModelChoices(event.response.response, session.cwd);
         // 記録には残さない（開き直したときは webui_hello で渡す）。開いているタブにだけ送る。
         const data = `data: ${JSON.stringify({ type: 'webui_commands', commands: session.commands })}\n\n`;
         for (const res of session.clients) res.write(data);
@@ -733,7 +742,7 @@ async function handleRequest(req, res) {
       Connection: 'keep-alive',
     });
     res.write(`data: ${JSON.stringify({ type: 'config', defaultDir: DEFAULT_DIR, openFolder: OPEN_FOLDER })}\n\n`);
-    res.write(modelsMessage());
+    res.write(modelsMessage(modelChoices));
     // 見直して変わったものは、ほかに開いているダッシュボードにも送る。
     if (refreshFromDisk()) notifyDashboard();
     res.write(`data: ${JSON.stringify({ type: 'sessions', sessions: listSessions() })}\n\n`);
@@ -754,7 +763,7 @@ async function handleRequest(req, res) {
     const cwd = typeof body.cwd === 'string' && body.cwd.trim() !== '' ? path.resolve(body.cwd.trim()) : DEFAULT_DIR;
     if (!path.isAbsolute(body.cwd ? body.cwd.trim() : DEFAULT_DIR)) return deny(res, 400, msg(langOf(req), 'err.cwdNotAbsolute'));
     if (!isDirectory(cwd)) return deny(res, 400, msg(langOf(req), 'err.noFolder', { dir: cwd }));
-    const settings = modelSettingsOf(body);
+    const settings = modelSettingsOf(body, modelChoices);
     if (!settings) return deny(res, 400, 'bad model or effort');
     const session = createNewSession(cwd, settings);
     startProcess(session);
@@ -810,7 +819,7 @@ async function handleRequest(req, res) {
     } catch (e) {
       return deny(res, 400, 'bad body');
     }
-    const settings = modelSettingsOf(body);
+    const settings = modelSettingsOf(body, choicesFor(session));
     if (!settings) return deny(res, 400, 'bad model or effort');
     if (session.turnActive || session.pendingPermissions.size > 0 || session.backgroundTasks.length > 0) {
       return deny(res, 409, msg(langOf(req), 'err.modelBusy'));
@@ -959,7 +968,7 @@ async function handleRequest(req, res) {
       'Cache-Control': 'no-store',
       Connection: 'keep-alive',
     });
-    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN, contextWindow: session.meta.contextWindow || null, openFolder: OPEN_FOLDER, commands: session.commands || [], ...modelChoices, model: session.meta.model || '', effort: session.meta.effort || '', seenDefaults: session.meta.seenDefaults || null, canFork: Boolean(session.meta.hasConversation) })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN, contextWindow: session.meta.contextWindow || null, openFolder: OPEN_FOLDER, commands: session.commands || [], ...choicesFor(session), model: session.meta.model || '', effort: session.meta.effort || '', seenDefaults: session.meta.seenDefaults || null, canFork: Boolean(session.meta.hasConversation) })}\n\n`);
     for (const event of ensureHistory(session)) res.write(`data: ${JSON.stringify(event)}\n\n`);
     // ターミナルの会話などはターンの終わり（result）が記録に残らず、再送だけでは応答中のまま見えるため、今の状態を送る。
     res.write(`data: ${JSON.stringify({ type: 'webui_state', responding: session.turnActive, running: isRunning(session), tasks: session.backgroundTasks })}\n\n`);
@@ -1036,7 +1045,7 @@ async function handleRequest(req, res) {
       if (isRunning(session)) await stopProcess(session, 'settings');
       if (!sessions.has(session.id)) return deny(res, 404, 'no such session');
       const model = session.meta.model || '';
-      const choice = modelChoices.models.find((m) => m.value === model);
+      const choice = choicesFor(session).models.find((m) => m.value === model);
       broadcast(session, { type: 'webui_model_switched', model, name: choice ? choice.name : model, effort: session.meta.effort || '' });
     }
     if (!isRunning(session)) startProcess(session);
