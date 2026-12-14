@@ -104,6 +104,10 @@
 
       'dash.subtitle': '会話の一覧',
       'dash.newHeading': '新しい会話',
+      'model.label': 'モデル',
+      'model.effort': 'effort',
+      'model.default': '既定',
+      'model.more': 'その他のモデル',
       'dash.recentDirs': '最近使ったフォルダ:',
       'dash.allFolders': 'すべてのフォルダ',
       'dash.dirFilterTitle': '作業フォルダで絞り込む',
@@ -312,6 +316,10 @@
 
       'dash.subtitle': 'Conversations',
       'dash.newHeading': 'New conversation',
+      'model.label': 'Model',
+      'model.effort': 'Effort',
+      'model.default': 'Default',
+      'model.more': 'More models',
       'dash.recentDirs': 'Recent folders:',
       'dash.allFolders': 'All folders',
       'dash.dirFilterTitle': 'Filter by working folder',

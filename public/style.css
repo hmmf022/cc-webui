@@ -328,6 +328,9 @@ button.candidate {
 .recent-dirs .hint { margin: 0; }
 .recent-dirs button.candidate { text-align: left; overflow-wrap: anywhere; }
 button.candidate:hover { border-color: var(--accent); color: var(--accent); filter: none; }
+/* 新しい会話のモデルと effort。フォルダ欄の幅を削らないよう、下の行に並べる。 */
+.model-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; max-width: 760px; margin-top: 8px; color: var(--muted); font-size: 13px; }
+.model-select { max-width: 260px; background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: 10px; padding: 4px 8px; font-size: 13px; }
 /* 会話の一覧。1 件を題名の行と「状態 · 最終更新 · 作業フォルダ」の行で出す。 */
 ul.sessions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 ul.sessions li { position: relative; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
