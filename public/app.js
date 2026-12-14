@@ -17,6 +17,11 @@
   const pendingEl = document.getElementById('pending');
   const tasksEl = document.getElementById('tasks');
   const contextEl = document.getElementById('context');
+  const modelRow = document.getElementById('model-row');
+  const modelSelect = document.getElementById('model');
+  const effortSelect = document.getElementById('effort');
+  const modelText = document.getElementById('model-text');
+  const effortText = document.getElementById('effort-text');
   const fileInput = document.getElementById('file-input');
   // 合言葉の入れ直しで他のタブが読み直されても、書きかけの発言が消えないようにする（auth.js）。
   const draftKey = `draft:${sessionId}`;
@@ -222,6 +227,7 @@
     const prefix = onlyQuestions ? t('chat.titleQuestion') : permissionCards.size > 0 ? t('chat.titlePermission') : busy ? t('chat.titleResponding') : '';
     document.title = `${prefix}${sessionTitle || t('chat.newTitle')} - Claude Code`;
     renderActivity();
+    lockModelSettings();
   };
 
   // 許可・質問の回答待ちは Claude が止まっているので出さない（カードの方を見てもらう）。
@@ -258,6 +264,7 @@
 
   const setTasks = (tasks) => {
     backgroundTasks = Array.isArray(tasks) ? tasks : [];
+    lockModelSettings();
     tasksEl.hidden = backgroundTasks.length === 0;
     if (backgroundTasks.length === 1) {
       tasksEl.replaceChildren(taskLine(taskLabel(backgroundTasks[0])));
@@ -294,6 +301,56 @@
     contextTokens = (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0);
     renderContext();
   };
+
+  // 会話のモデルと effort。選ぶとサーバに保存し、次の発言で claude が起こし直される。
+  // 起こし直すと応答・許可の問い合わせ・バックグラウンドの作業が止まるため、その間は選べなくする。
+  let models = { models: [], defaultEfforts: [] };
+  let savedSettings = { model: '', effort: '' };
+  const defaultLabels = { model: t('model.defaultModel'), effort: t('model.defaultEffort') };
+  const showModelText = () => {
+    modelText.textContent = modelSelect.selectedOptions[0] ? modelSelect.selectedOptions[0].textContent : defaultLabels.model;
+    effortText.textContent = effortSelect.selectedOptions[0] ? effortSelect.selectedOptions[0].textContent : defaultLabels.effort;
+  };
+  const showModelSettings = () => {
+    modelRow.hidden = models.models.length === 0;
+    window.ModelSelect.render(modelSelect, effortSelect, models, defaultLabels);
+    modelSelect.value = savedSettings.model;
+    window.ModelSelect.renderEfforts(modelSelect, effortSelect, models, defaultLabels);
+    effortSelect.value = savedSettings.effort;
+    showModelText();
+  };
+  function lockModelSettings() {
+    const locked = busy || permissionCards.size > 0 || backgroundTasks.length > 0;
+    modelSelect.disabled = locked;
+    effortSelect.disabled = locked;
+    modelRow.title = locked ? t('model.locked') : '';
+  }
+  const saveModelSettings = async () => {
+    let detail = '';
+    try {
+      const res = await fetch(`/api/model-settings?${sessionQuery}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-WebUI-Token': token },
+        body: JSON.stringify({ model: modelSelect.value, effort: effortSelect.value }),
+      });
+      if (!res.ok) detail = `${res.status} ${await res.text()}`;
+    } catch (e) {
+      detail = e.message;
+    }
+    if (detail) {
+      append(el('div', 'entry error-line', t('chat.modelFailed', { detail })));
+      showModelSettings();
+    }
+  };
+  modelSelect.addEventListener('change', () => {
+    window.ModelSelect.renderEfforts(modelSelect, effortSelect, models, defaultLabels);
+    showModelText();
+    saveModelSettings();
+  });
+  effortSelect.addEventListener('change', () => {
+    showModelText();
+    saveModelSettings();
+  });
 
   const setTool = (summary) => {
     currentTool = summary;
@@ -480,8 +537,23 @@
       stopped = !ev.running;
       if (ev.contextWindow) contextWindow = ev.contextWindow;
       commands = Array.isArray(ev.commands) ? ev.commands : [];
+      models = { models: Array.isArray(ev.models) ? ev.models : [], defaultEfforts: Array.isArray(ev.defaultEfforts) ? ev.defaultEfforts : [] };
+      savedSettings = { model: ev.model || '', effort: ev.effort || '' };
+      showModelSettings();
       renderContext();
       updateStatus();
+    },
+    models(ev) {
+      models = { models: ev.models, defaultEfforts: ev.defaultEfforts };
+      showModelSettings();
+    },
+    // 別のタブで選び直したときも、選択欄を揃える。
+    webui_model_settings(ev) {
+      savedSettings = { model: ev.model, effort: ev.effort };
+      showModelSettings();
+    },
+    webui_model_switched(ev) {
+      append(el('div', 'entry system', t('chat.modelSwitched', { model: ev.name || t('model.default'), effort: ev.effort || t('model.default') })));
     },
     webui_state(ev) {
       stopped = !ev.running;
@@ -656,7 +728,10 @@
     },
     webui_exit(ev) {
       stopped = true;
-      if (ev.intentional) {
+      // モデルと effort を変えたための停止は、続けて出る「切り替えました」の行で分かる。
+      if (ev.reason === 'settings') {
+        // 何も出さない
+      } else if (ev.intentional) {
         const key = { shutdown: 'chat.stoppedShutdown', trash: 'chat.stoppedTrash' }[ev.reason] || 'chat.stoppedIdle';
         append(el('div', 'entry system', t(key)));
       } else {

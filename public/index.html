@@ -33,11 +33,17 @@
   </form>
   <div id="footer">
     <div id="tasks" hidden></div>
+    <div id="model-row" class="model-pick" hidden>
+      <label class="pick" data-i18n-title="model.label"><span id="model-text"></span><select id="model" autocomplete="off" data-i18n-aria-label="model.label"></select></label>
+      <span>/</span>
+      <label class="pick" data-i18n-title="model.effort"><span id="effort-text"></span><select id="effort" autocomplete="off" data-i18n-aria-label="model.effort"></select></label>
+    </div>
     <span id="context" hidden></span>
   </div>
   <script src="/auth.js"></script>
   <script src="/markdown.js"></script>
   <script src="/limits.js"></script>
+  <script src="/models.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

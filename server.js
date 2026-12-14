@@ -149,6 +149,9 @@ function registerSession(meta, history) {
     clients: new Set(),
     // 回答待ちの許可問い合わせ。id → { resolve, input, toolUseId }。
     pendingPermissions: new Map(),
+    // 動いている claude に付けたモデルと effort。選び直したものと違えば、次の発言で起こし直す。
+    launchedWith: { model: meta.model || '', effort: meta.effort || '' },
+    switchPending: false,
     lastActivity: Date.now(),
   };
   sessions.set(meta.id, session);
@@ -307,6 +310,9 @@ function updateModelChoices(response) {
     defaultEfforts: fallback ? effortsOf(fallback) : EFFORT_LEVELS,
   };
   for (const res of dashboardClients) res.write(modelsMessage());
+  for (const session of sessions.values()) {
+    for (const res of session.clients) res.write(modelsMessage());
+  }
 }
 
 const modelsMessage = () => `data: ${JSON.stringify({ type: 'models', ...modelChoices })}\n\n`;
@@ -380,6 +386,7 @@ function startProcess(session) {
     { cwd: session.cwd, stdio: ['pipe', 'pipe', 'pipe'] },
   );
   session.proc = proc;
+  session.launchedWith = { model: session.meta.model || '', effort: session.meta.effort || '' };
   // 終わりかけの claude に書くと EPIPE などが出て、聞き手がいなければ node ごと落ちる。
   // 終了は 'exit' で画面に出すので、書き込みの失敗はここで捨てる。
   proc.stdin.on('error', () => {});
@@ -718,6 +725,37 @@ async function handleRequest(req, res) {
 
   // 開けるのは登録済みの会話の作業フォルダと、その中のファイル（選んだ状態で開く）だけ。
   // ファイルは作業フォルダからの相対パスで受け、外を指すものは断る。
+  // 会話のモデルと effort を選び直す。動いている claude には effort を変える手段がないため、
+  // ここでは保存だけして、次の発言で起こし直す（モデルだけ先に変える set_model は使わず、どちらも同じ流れにする）。
+  // 起こし直すと応答・許可の問い合わせ・バックグラウンドの作業が止まるため、そのどれかがある間は断る。
+  if (req.method === 'POST' && url.pathname === '/api/model-settings') {
+    if (!checkBrowserPost(req, res)) return;
+    const session = findSession(url, res);
+    if (!session) return;
+    let body;
+    try {
+      body = await readJsonBody(req, 64 * 1024);
+    } catch (e) {
+      return deny(res, 400, 'bad body');
+    }
+    const settings = modelSettingsOf(body);
+    if (!settings) return deny(res, 400, 'bad model or effort');
+    if (session.turnActive || session.pendingPermissions.size > 0 || session.backgroundTasks.length > 0) {
+      return deny(res, 409, msg(langOf(req), 'err.modelBusy'));
+    }
+    // 一覧の並び（最終更新）は動かさない。
+    delete session.meta.model;
+    delete session.meta.effort;
+    Object.assign(session.meta, settings);
+    store.saveMeta(session.meta);
+    const next = { model: settings.model || '', effort: settings.effort || '' };
+    session.switchPending = next.model !== session.launchedWith.model || next.effort !== session.launchedWith.effort;
+    const data = `data: ${JSON.stringify({ type: 'webui_model_settings', ...next })}\n\n`;
+    for (const client of session.clients) client.write(data);
+    res.writeHead(204);
+    return res.end();
+  }
+
   if (req.method === 'POST' && url.pathname === '/api/open-folder') {
     if (!checkBrowserPost(req, res)) return;
     if (!OPEN_FOLDER) return deny(res, 403, 'open folder disabled');
@@ -828,7 +866,7 @@ async function handleRequest(req, res) {
       'Cache-Control': 'no-store',
       Connection: 'keep-alive',
     });
-    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN, contextWindow: session.meta.contextWindow || null, openFolder: OPEN_FOLDER, commands: session.commands || [] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN, contextWindow: session.meta.contextWindow || null, openFolder: OPEN_FOLDER, commands: session.commands || [], ...modelChoices, model: session.meta.model || '', effort: session.meta.effort || '' })}\n\n`);
     for (const event of ensureHistory(session)) res.write(`data: ${JSON.stringify(event)}\n\n`);
     // ターミナルの会話などはターンの終わり（result）が記録に残らず、再送だけでは応答中のまま見えるため、今の状態を送る。
     res.write(`data: ${JSON.stringify({ type: 'webui_state', responding: session.turnActive, running: isRunning(session), tasks: session.backgroundTasks })}\n\n`);
@@ -895,6 +933,13 @@ async function handleRequest(req, res) {
     }
 
     // 止めた会話・異常終了した会話・保存から読み込んだ会話は、発言したときに起こす。
+    if (session.switchPending) {
+      session.switchPending = false;
+      if (isRunning(session)) await stopProcess(session, 'settings');
+      const model = session.meta.model || '';
+      const choice = modelChoices.models.find((m) => m.value === model);
+      broadcast(session, { type: 'webui_model_switched', model, name: choice ? choice.name : model, effort: session.meta.effort || '' });
+    }
     if (!isRunning(session)) startProcess(session);
     if (!session.meta.title) {
       touchMeta(session, { title: (text.trim().split('\n')[0] || saved[0].name).slice(0, 80) });

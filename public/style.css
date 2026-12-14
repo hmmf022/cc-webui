@@ -594,9 +594,26 @@ body.commit-list-mode .file-tree { display: none; }
 
 /* 入力欄の下の行。左に動いているバックグラウンド作業（app.js の setTasks）、右にコンテキストの使用量。 */
 #footer { display: flex; align-items: flex-start; gap: 12px; width: 100%; max-width: calc(var(--column) + 40px); margin: -12px auto 0; padding: 0 20px 12px; color: var(--muted); font-size: 13px; }
-#tasks { flex: 1; min-width: 0; }
+/* 狭い画面で右側の表示に押しつぶされないよう、入りきらなければ右側を下の行に回す。 */
+#tasks { flex: 1 1 200px; min-width: 0; }
 #tasks[hidden] { display: none; }
 #context { margin-left: auto; flex-shrink: 0; white-space: nowrap; }
+/* 狭い画面では、入りきらない分が下の行に回る。 */
+#footer { flex-wrap: wrap; row-gap: 4px; }
+/* 会話のモデルと effort は「Sonnet 5.5 / low」の文字だけを出す。透明な選択欄を文字に重ね、押すとその場で候補が開く。
+   選択欄そのものを置くと、幅がいちばん長い候補に合わせて広がるため。 */
+.model-pick { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+/* 右端のコンテキストの割合の左に並べる。 */
+#footer .model-pick { margin-left: auto; }
+#footer .model-pick:not([hidden]) + #context { margin-left: 0; }
+.model-pick[hidden] { display: none; }
+.model-pick .pick { position: relative; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 0.2em; }
+.model-pick .pick:hover { color: var(--fg); }
+.model-pick .pick:focus-within { outline: 1px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+/* iOS は 16px 未満の入力欄に触れると拡大するため、見えない選択欄でも 16px にする。 */
+.model-pick select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+.model-pick .pick:has(select:disabled) { opacity: 0.5; cursor: default; text-decoration: none; }
+.model-pick select:disabled { cursor: default; }
 #context[hidden] { display: none; }
 /* ツールの行の details の枠や等幅フォントは付けない。 */
 #tasks details { border: none; background: none; padding: 0; margin: 0; }
