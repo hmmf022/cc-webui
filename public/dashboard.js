@@ -172,6 +172,19 @@
           trash.disabled = true;
           trash.title = t('dash.trashBackground');
         }
+        // 止まっている会話には押す意味がないので出さない。
+        if (s.status !== 'stopped') {
+          const stop = actionButton(t('dash.stop'), () => runAction('stop', s.id));
+          stop.title = t('dash.stopTitle');
+          if (BUSY.includes(s.status)) {
+            stop.disabled = true;
+            stop.title = t('dash.stopBusy');
+          } else if (s.tasks > 0) {
+            stop.disabled = true;
+            stop.title = t('dash.stopBackground');
+          }
+          actions.append(stop);
+        }
         actions.append(trash);
       }
       item.append(title, meta, actions);

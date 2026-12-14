@@ -498,7 +498,7 @@ function startProcess(session) {
   });
 }
 
-// reason は画面に出す停止理由（'idle' = 使われていない、'shutdown' = サーバ停止、'trash' = ゴミ箱に移した）。
+// reason は画面に出す停止理由（'idle' = 使われていない、'shutdown' = サーバ停止、'trash' = ゴミ箱に移した、'manual' = ダッシュボードの停止ボタン）。
 function stopProcess(session, reason) {
   if (!isRunning(session)) return Promise.resolve();
   session.stopping = reason;
@@ -849,6 +849,25 @@ async function handleRequest(req, res) {
     } catch (e) {
       return deny(res, 500, e.message);
     }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end('{}');
+  }
+
+  // 待機中の claude をダッシュボードから止めてメモリを空ける。会話は残り、次の発言で --resume する。
+  // 応答中・許可待ち・バックグラウンド作業中は、止めると作業ごと終わるためゴミ箱と同じく断る。
+  if (req.method === 'POST' && url.pathname === '/api/sessions/stop') {
+    if (!checkBrowserPost(req, res)) return;
+    let body;
+    try {
+      body = await readJsonBody(req, 64 * 1024);
+    } catch (e) {
+      return deny(res, 400, 'bad body');
+    }
+    const session = sessions.get(typeof body.id === 'string' ? body.id : '');
+    if (!session) return deny(res, 404, 'no such session');
+    if (['responding', 'permission', 'question'].includes(statusOf(session))) return deny(res, 409, msg(langOf(req), 'err.busyCannotStop'));
+    if (session.backgroundTasks.length > 0) return deny(res, 409, msg(langOf(req), 'err.backgroundCannotStop'));
+    await stopProcess(session, 'manual');
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end('{}');
   }

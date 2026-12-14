@@ -873,7 +873,7 @@
       if (ev.reason === 'settings') {
         // 何も出さない
       } else if (ev.intentional) {
-        const key = { shutdown: 'chat.stoppedShutdown', trash: 'chat.stoppedTrash' }[ev.reason] || 'chat.stoppedIdle';
+        const key = { shutdown: 'chat.stoppedShutdown', trash: 'chat.stoppedTrash', manual: 'chat.stoppedManual' }[ev.reason] || 'chat.stoppedIdle';
         append(el('div', 'entry system', t(key)));
       } else {
         const reason = ev.error || `code=${ev.code} signal=${ev.signal}`;
