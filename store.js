@@ -209,6 +209,39 @@ function readPeerMessagesSince(file, offset) {
   }
 }
 
+// 直前の応答に実際に使われたモデルと effort。会話記録の応答ごとの行に model（message.model）と effort が残る。
+// 記録は長くなるため末尾だけを読み、サブエージェントの行（isSidechain）と、claude が作るエラー表示の行
+// （model が <synthetic>）は飛ばす。effort に対応しないモデルでは effort が無い。
+const LAST_USED_TAIL = 1024 * 1024;
+function lastUsedModel(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size;
+    const start = Math.max(0, size - LAST_USED_TAIL);
+    const buf = Buffer.alloc(size - start);
+    fs.readSync(fd, buf, 0, buf.length, start);
+    const lines = buf.toString('utf8').split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i].includes('"assistant"')) continue;
+      let record;
+      try {
+        record = JSON.parse(lines[i]);
+      } catch (e) {
+        continue;
+      }
+      const model = record && record.type === 'assistant' && !record.isSidechain && record.message && record.message.model;
+      if (typeof model !== 'string' || model === '' || model.startsWith('<')) continue;
+      return { model, effort: typeof record.effort === 'string' ? record.effort : '' };
+    }
+  } catch (e) {
+    // 読めなければ分からないまま
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+  return null;
+}
+
 // スラッシュコマンドは、打った行が <command-name>/context</command-name>… の形の発言として残る。
 // 応答中の画面では打ったままの行が出ているので、再読み込みでも「/context 引数」の形に戻して出す。
 function slashCommandText(text) {
@@ -336,4 +369,5 @@ module.exports = {
   detectFolderCandidates,
   rebuildHistory,
   readPeerMessagesSince,
+  lastUsedModel,
 };

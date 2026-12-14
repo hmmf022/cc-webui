@@ -306,16 +306,37 @@
   // 起こし直すと応答・許可の問い合わせ・バックグラウンドの作業が止まるため、その間は選べなくする。
   let models = { models: [], defaultEfforts: [] };
   let savedSettings = { model: '', effort: '' };
-  const defaultLabels = { model: t('model.defaultModel'), effort: t('model.defaultEffort') };
+  // 「既定」で動いたときに実際に使われたモデルと、モデルの設定ごとの effort（サーバが応答の記録から覚えている）。
+  // 「既定」のときはこれを出し、まだ「既定」で応答していなければ「既定の〜」と出す。
+  let seenDefaults = null;
+  const knownDefaults = () => {
+    if (!seenDefaults) return {};
+    const choice = models.models.find((m) => m.resolved === seenDefaults.model);
+    return {
+      model: seenDefaults.model ? (choice ? choice.name : seenDefaults.model) : '',
+      effort: (seenDefaults.efforts && seenDefaults.efforts[savedSettings.model]) || '',
+    };
+  };
+  const defaultLabels = () => {
+    const known = knownDefaults();
+    return {
+      model: known.model ? t('model.defaultWith', { value: known.model }) : t('model.defaultModel'),
+      effort: known.effort ? t('model.defaultWith', { value: known.effort }) : t('model.defaultEffort'),
+    };
+  };
+  // 押す前の表示は短くするため、既定の値が分かっていれば「既定（…）」ではなく値だけを出す。
   const showModelText = () => {
-    modelText.textContent = modelSelect.selectedOptions[0] ? modelSelect.selectedOptions[0].textContent : defaultLabels.model;
-    effortText.textContent = effortSelect.selectedOptions[0] ? effortSelect.selectedOptions[0].textContent : defaultLabels.effort;
+    const known = knownDefaults();
+    const label = (select) => (select.selectedOptions[0] ? select.selectedOptions[0].textContent : '');
+    modelText.textContent = modelSelect.value === '' && known.model ? known.model : label(modelSelect);
+    effortText.textContent = effortSelect.value === '' && known.effort ? known.effort : label(effortSelect);
   };
   const showModelSettings = () => {
     modelRow.hidden = models.models.length === 0;
-    window.ModelSelect.render(modelSelect, effortSelect, models, defaultLabels);
+    const labels = defaultLabels();
+    window.ModelSelect.render(modelSelect, effortSelect, models, labels);
     modelSelect.value = savedSettings.model;
-    window.ModelSelect.renderEfforts(modelSelect, effortSelect, models, defaultLabels);
+    window.ModelSelect.renderEfforts(modelSelect, effortSelect, models, labels);
     effortSelect.value = savedSettings.effort;
     showModelText();
   };
@@ -343,7 +364,7 @@
     }
   };
   modelSelect.addEventListener('change', () => {
-    window.ModelSelect.renderEfforts(modelSelect, effortSelect, models, defaultLabels);
+    window.ModelSelect.renderEfforts(modelSelect, effortSelect, models, defaultLabels());
     showModelText();
     saveModelSettings();
   });
@@ -539,6 +560,7 @@
       commands = Array.isArray(ev.commands) ? ev.commands : [];
       models = { models: Array.isArray(ev.models) ? ev.models : [], defaultEfforts: Array.isArray(ev.defaultEfforts) ? ev.defaultEfforts : [] };
       savedSettings = { model: ev.model || '', effort: ev.effort || '' };
+      seenDefaults = ev.seenDefaults || null;
       showModelSettings();
       renderContext();
       updateStatus();
@@ -550,6 +572,10 @@
     // 別のタブで選び直したときも、選択欄を揃える。
     webui_model_settings(ev) {
       savedSettings = { model: ev.model, effort: ev.effort };
+      showModelSettings();
+    },
+    webui_seen_defaults(ev) {
+      seenDefaults = ev.seenDefaults;
       showModelSettings();
     },
     webui_model_switched(ev) {

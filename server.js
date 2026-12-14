@@ -305,6 +305,8 @@ function updateModelChoices(response) {
         description: String(m.description || '').slice(0, 200),
         // 古い版など、ターミナルの /model でも奥にしまわれているもの。
         more: Boolean(m.overflow),
+        // 会話記録に残るモデル名（claude-opus-5-5 など）。既定で動いたときの表示名を引くのに使う。
+        resolved: typeof m.resolvedModel === 'string' ? m.resolvedModel : m.value,
         efforts: effortsOf(m),
       })),
     defaultEfforts: fallback ? effortsOf(fallback) : EFFORT_LEVELS,
@@ -430,7 +432,18 @@ function startProcess(session) {
         // 再読み込みやサーバの再起動の後も割合を出せるよう、上限は会話の情報に残す。
         const contextWindow = contextWindowOf(event.modelUsage, session.model);
         if (contextWindow) event.webui_context_window = contextWindow;
-        touchMeta(session, contextWindow ? { contextWindow } : {});
+        // 「既定」が実際に何だったかを、直前の応答で使われた値から覚えておく。画面で「既定」の代わりに出す。
+        // effort の既定はモデルごとに違うため、そのとき付けていたモデルの設定ごとに持つ。
+        const transcript = store.findTranscript(session.id, session.cwd);
+        const used = transcript ? store.lastUsedModel(transcript) : null;
+        const seen = session.meta.seenDefaults || { model: '', efforts: {} };
+        if (used && session.launchedWith.model === '') seen.model = used.model;
+        if (used && used.effort && session.launchedWith.effort === '') seen.efforts[session.launchedWith.model] = used.effort;
+        touchMeta(session, { ...(contextWindow ? { contextWindow } : {}), ...(used ? { seenDefaults: seen } : {}) });
+        if (used) {
+          const data = `data: ${JSON.stringify({ type: 'webui_seen_defaults', seenDefaults: seen })}\n\n`;
+          for (const res of session.clients) res.write(data);
+        }
       }
       if (event.type === 'rate_limit_event') updateRateLimits(event.rate_limit_info);
       if (event.type === 'system' && event.subtype === 'background_tasks_changed') {
@@ -866,7 +879,7 @@ async function handleRequest(req, res) {
       'Cache-Control': 'no-store',
       Connection: 'keep-alive',
     });
-    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN, contextWindow: session.meta.contextWindow || null, openFolder: OPEN_FOLDER, commands: session.commands || [], ...modelChoices, model: session.meta.model || '', effort: session.meta.effort || '' })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN, contextWindow: session.meta.contextWindow || null, openFolder: OPEN_FOLDER, commands: session.commands || [], ...modelChoices, model: session.meta.model || '', effort: session.meta.effort || '', seenDefaults: session.meta.seenDefaults || null })}\n\n`);
     for (const event of ensureHistory(session)) res.write(`data: ${JSON.stringify(event)}\n\n`);
     // ターミナルの会話などはターンの終わり（result）が記録に残らず、再送だけでは応答中のまま見えるため、今の状態を送る。
     res.write(`data: ${JSON.stringify({ type: 'webui_state', responding: session.turnActive, running: isRunning(session), tasks: session.backgroundTasks })}\n\n`);
