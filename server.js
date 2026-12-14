@@ -116,6 +116,7 @@ const STATIC_FILES = {
   '/theme.js': ['theme.js', 'text/javascript; charset=utf-8'],
   '/auth.js': ['auth.js', 'text/javascript; charset=utf-8'],
   '/limits.js': ['limits.js', 'text/javascript; charset=utf-8'],
+  '/models.js': ['models.js', 'text/javascript; charset=utf-8'],
   '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/diff': ['diff.html', 'text/html; charset=utf-8'],
   '/diff.js': ['diff.js', 'text/javascript; charset=utf-8'],

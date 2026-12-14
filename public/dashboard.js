@@ -191,39 +191,13 @@
   };
 
   // モデルと effort の選択欄。開くたびに「既定」から始める（前の会話の選択を引き継がない）。
-  // effort の候補はモデルごとに違うため、モデルを変えたら作り直し、無くなった段階なら既定に戻す。
   let models = { models: [], defaultEfforts: [] };
-  const option = (value, label, title) => {
-    const o = el('option', '', label);
-    o.value = value;
-    if (title) o.title = title;
-    return o;
-  };
-  const renderEfforts = () => {
-    const select = $('new-effort');
-    const current = select.value;
-    const choice = models.models.find((m) => m.value === $('new-model').value);
-    const efforts = choice ? choice.efforts : models.defaultEfforts;
-    select.replaceChildren(option('', t('model.default')), ...efforts.map((e) => option(e, e)));
-    select.value = efforts.includes(current) ? current : '';
-  };
   const renderModels = (data) => {
     models = data;
-    const select = $('new-model');
-    const current = select.value;
-    const more = el('optgroup');
-    more.label = t('model.more');
-    more.append(...data.models.filter((m) => m.more).map((m) => option(m.value, m.name, m.description)));
-    select.replaceChildren(
-      option('', t('model.default')),
-      ...data.models.filter((m) => !m.more).map((m) => option(m.value, m.name, m.description)),
-      ...(more.children.length ? [more] : []),
-    );
-    select.value = data.models.some((m) => m.value === current) ? current : '';
-    renderEfforts();
+    window.ModelSelect.render($('new-model'), $('new-effort'), models);
   };
   renderModels(models);
-  $('new-model').addEventListener('change', renderEfforts);
+  $('new-model').addEventListener('change', () => window.ModelSelect.renderEfforts($('new-model'), $('new-effort'), models));
 
   const events = new EventSource(`/dashboard-events?t=${encodeURIComponent(token)}`);
   events.onmessage = (message) => {
