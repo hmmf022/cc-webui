@@ -1027,7 +1027,11 @@ async function handleRequest(req, res) {
     }
 
     // 止めた会話・異常終了した会話・保存から読み込んだ会話は、発言したときに起こす。
-    if (session.switchPending) {
+    // 切り替えは起こし直しで行うため、応答・許可の問い合わせ・バックグラウンドの作業がある間は止めない。
+    // 切り替えを受け付けた時点では待機中でも、発言が届くまでに状態が変わっていることがあるため、ここでも見る。
+    // その間の発言は今の claude に渡し、切り替えは次の発言に持ち越す。
+    const busy = session.turnActive || session.pendingPermissions.size > 0 || session.backgroundTasks.length > 0;
+    if (session.switchPending && !busy) {
       session.switchPending = false;
       if (isRunning(session)) await stopProcess(session, 'settings');
       if (!sessions.has(session.id)) return deny(res, 404, 'no such session');
