@@ -23,6 +23,7 @@
 
       'chat.diff': '差分',
       'chat.toDashboard': 'ダッシュボードに戻る',
+      'chat.branch': 'ブランチ',
       'chat.openFolder': '開く',
       'chat.openFolderTitle': 'この作業フォルダをファイルマネージャで開く',
       'chat.openFolderFailed': 'フォルダを開けませんでした: {detail}',
@@ -249,6 +250,7 @@
 
       'chat.diff': 'Diff',
       'chat.toDashboard': 'Back to the dashboard',
+      'chat.branch': 'Branch',
       'chat.openFolder': 'Open',
       'chat.openFolderTitle': 'Open this working folder in the file manager',
       'chat.openFolderFailed': "Couldn't open the folder: {detail}",

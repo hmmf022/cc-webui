@@ -625,12 +625,16 @@ body.commit-list-mode .file-tree { display: none; }
 .spinner { flex-shrink: 0; width: 12px; height: 12px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* 入力欄の下の行。左に作業フォルダと動いているバックグラウンド作業（app.js の setTasks）、右にモデルとコンテキストの使用量。 */
+/* 入力欄の下の行。左に作業フォルダ・ブランチと動いているバックグラウンド作業（app.js の setTasks）、右にモデルとコンテキストの使用量。 */
 #footer { display: flex; align-items: flex-start; gap: 12px; width: 100%; max-width: calc(var(--column) + 40px); margin: -12px auto 0; padding: 0 20px 12px; color: var(--muted); font-size: 13px; }
 /* 狭い画面で右側の表示に押しつぶされないよう、入りきらなければ右側を下の行に回す。 */
 #tasks { flex: 1 1 200px; min-width: 0; }
 /* 作業フォルダはヘッダーを混ませないよう入力欄の下に置く。長い名前は省略記号で切る。 */
 #cwd { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#branch { display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; white-space: nowrap; }
+#branch[hidden] { display: none; }
+#branch svg { flex-shrink: 0; }
+#branch-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #tasks[hidden] { display: none; }
 #context { margin-left: auto; flex-shrink: 0; white-space: nowrap; }
 /* 狭い画面では、入りきらない分が下の行に回る。 */

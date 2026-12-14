@@ -251,6 +251,19 @@ let rateLimits = store.loadRateLimits();
 let rateLimitsLive = false;
 const limitsMessage = () => `data: ${JSON.stringify({ type: 'limits', limits: rateLimits, live: rateLimitsLive })}\n\n`;
 
+// 入力欄の下に出すブランチ名を送る。会話の途中で Claude が切り替えることがあるため、
+// 会話の画面を開いたときと返答が終わるたびに取り直す。記録には残さない。
+async function sendBranch(session, targets) {
+  let branch = '';
+  try {
+    branch = await gitDiff.currentBranch(session.cwd);
+  } catch (e) {
+    // git が無い・作業フォルダが消えたなどのときは出さない。
+  }
+  const data = `data: ${JSON.stringify({ type: 'webui_branch', branch })}\n\n`;
+  for (const res of targets()) if (!res.destroyed) res.write(data);
+}
+
 function updateRateLimits(info) {
   const pick = (w) => (w && typeof w.utilization === 'number' ? { utilization: w.utilization, resetsAt: w.resetsAt, status: w.status } : null);
   const windows = (info && info.unifiedWindows) || {};
@@ -456,6 +469,7 @@ function startProcess(session) {
           const data = `data: ${JSON.stringify({ type: 'webui_seen_defaults', seenDefaults: seen })}\n\n`;
           for (const res of session.clients) res.write(data);
         }
+        sendBranch(session, () => session.clients);
       }
       if (event.type === 'rate_limit_event') updateRateLimits(event.rate_limit_info);
       if (event.type === 'system' && event.subtype === 'background_tasks_changed') {
@@ -928,6 +942,7 @@ async function handleRequest(req, res) {
     // ターミナルの会話などはターンの終わり（result）が記録に残らず、再送だけでは応答中のまま見えるため、今の状態を送る。
     res.write(`data: ${JSON.stringify({ type: 'webui_state', responding: session.turnActive, running: isRunning(session), tasks: session.backgroundTasks })}\n\n`);
     if (rateLimits) res.write(limitsMessage());
+    sendBranch(session, () => [res]);
     session.clients.add(res);
     session.lastActivity = Date.now();
     req.on('close', () => {

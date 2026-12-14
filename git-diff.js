@@ -69,6 +69,14 @@ async function repoInfo(cwd) {
   return { isRepo: true, root, hasHead, branch, branches };
 }
 
+// 会話の画面に出すブランチ名。git でないフォルダは ''、ブランチから外れているときはコミットの短い ID。
+async function currentBranch(cwd) {
+  const b = await git(cwd, ['symbolic-ref', '-q', '--short', 'HEAD']);
+  if (b.code === 0) return b.stdout.trim();
+  const h = await git(cwd, ['rev-parse', '--short', 'HEAD']);
+  return h.code === 0 ? h.stdout.trim() : '';
+}
+
 // 比べる元の既定値。origin の既定ブランチ（例: develop）、無ければよくある名前を順に探す。
 async function defaultBase(info) {
   const r = await git(info.root, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD']);
@@ -318,4 +326,4 @@ async function commitDiff(cwd, id, includeUntracked) {
   return { isRepo: true, commit: { id, short, author, date, subject, body: (body || '').trim() }, untrackedCount: 0, files };
 }
 
-module.exports = { summary, diff, commits, commitDiff, parseFilePatch, parseNameStatus };
+module.exports = { summary, diff, commits, commitDiff, currentBranch, parseFilePatch, parseNameStatus };

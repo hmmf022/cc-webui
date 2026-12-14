@@ -13,6 +13,8 @@
   let commands = [];
   const sendButton = document.getElementById('send');
   const cwdEl = document.getElementById('cwd');
+  const branchEl = document.getElementById('branch');
+  const branchName = document.getElementById('branch-name');
   const statusEl = document.getElementById('status');
   const pendingEl = document.getElementById('pending');
   const tasksEl = document.getElementById('tasks');
@@ -649,6 +651,10 @@
     webui_model_settings(ev) {
       savedSettings = { model: ev.model, effort: ev.effort };
       showModelSettings();
+    },
+    webui_branch(ev) {
+      branchName.textContent = ev.branch;
+      branchEl.hidden = !ev.branch;
     },
     webui_seen_defaults(ev) {
       seenDefaults = ev.seenDefaults;
