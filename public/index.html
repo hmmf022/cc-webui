@@ -12,7 +12,6 @@
 <body>
   <header>
     <a class="title" href="/" data-i18n-title="chat.toDashboard"><span class="full-only">Claude Code</span><span class="short-only">CC</span></a>
-    <span id="cwd" class="meta"></span>
     <span class="header-buttons">
       <button id="open-folder" type="button" class="plain small" hidden data-i18n="chat.openFolder" data-i18n-title="chat.openFolderTitle"></button>
       <button id="open-diff" type="button" class="plain small" data-i18n="chat.diff"></button>
@@ -37,6 +36,7 @@
     <button id="send" type="submit" data-i18n="chat.send"></button>
   </form>
   <div id="footer">
+    <span id="cwd"></span>
     <div id="tasks" hidden></div>
     <div id="model-row" class="model-pick" hidden>
       <label class="pick" data-i18n-title="model.label"><span id="model-text"></span><select id="model" autocomplete="off" data-i18n-aria-label="model.label"></select></label>

@@ -70,7 +70,7 @@ header .title { font-weight: 600; letter-spacing: -0.01em; }
 header a.title { text-decoration: none; }
 .meta { color: var(--muted); font-size: 13px; }
 #status { margin-left: auto; }
-/* 狭い画面でも1行に収める。題名とボタンは縮めず、文字の部分（作業フォルダ・状態・使用量）を
+/* 狭い画面でも1行に収める。題名とボタンは縮めず、文字の部分（状態・使用量）を
    それぞれの長さに応じて縮め、はみ出す分は省略記号にする。 */
 header > * { flex-shrink: 0; white-space: nowrap; }
 header > .meta, header > .limits { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -82,7 +82,7 @@ header .short-only { display: none; }
   /* 許可待ちと利用上限が両方出ても 360px 幅に収まるよう、間隔は 7px にする。 */
   header { gap: 7px; padding: 0 12px; }
   header #open-folder, header #toggle-tools { display: none; }
-  /* 状態と利用上限は短い形なら収まるので縮めず、足りない分はフォルダ名の側を省略記号で切る。 */
+  /* 状態と利用上限は短い形なら 360px 幅に収まるので縮めない。 */
   header > #status, header > .limits { flex-shrink: 0; }
   header > .limits { gap: 6px; }
   header .full-only { display: none; }
@@ -625,10 +625,12 @@ body.commit-list-mode .file-tree { display: none; }
 .spinner { flex-shrink: 0; width: 12px; height: 12px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* 入力欄の下の行。左に動いているバックグラウンド作業（app.js の setTasks）、右にコンテキストの使用量。 */
+/* 入力欄の下の行。左に作業フォルダと動いているバックグラウンド作業（app.js の setTasks）、右にモデルとコンテキストの使用量。 */
 #footer { display: flex; align-items: flex-start; gap: 12px; width: 100%; max-width: calc(var(--column) + 40px); margin: -12px auto 0; padding: 0 20px 12px; color: var(--muted); font-size: 13px; }
 /* 狭い画面で右側の表示に押しつぶされないよう、入りきらなければ右側を下の行に回す。 */
 #tasks { flex: 1 1 200px; min-width: 0; }
+/* 作業フォルダはヘッダーを混ませないよう入力欄の下に置く。長い名前は省略記号で切る。 */
+#cwd { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #tasks[hidden] { display: none; }
 #context { margin-left: auto; flex-shrink: 0; white-space: nowrap; }
 /* 狭い画面では、入りきらない分が下の行に回る。 */
