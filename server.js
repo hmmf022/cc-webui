@@ -281,6 +281,60 @@ function commandsOf(response) {
     }));
 }
 
+// 選べるモデルと effort。claude の初期化要求の応答に入っている一覧を使い、cc-webui には書かない
+// （claude の版が上がって増えても直さずに済むように）。'default' は「設定ファイルの既定」と紛らわしいため外し、
+// モデルを選ばないとき（--model を付けない）の effort の候補にだけ使う。
+const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+let modelChoices = { models: [], defaultEfforts: [] };
+const effortsOf = (m) => (m.supportsEffort && Array.isArray(m.supportedEffortLevels) ? m.supportedEffortLevels.filter((l) => EFFORT_LEVELS.includes(l)) : []);
+
+function updateModelChoices(response) {
+  const list = response && Array.isArray(response.models) ? response.models.filter((m) => m && typeof m.value === 'string' && m.value !== '') : [];
+  if (list.length === 0) return;
+  const fallback = list.find((m) => m.value === 'default');
+  modelChoices = {
+    models: list
+      .filter((m) => m.value !== 'default' && !m.value.startsWith('-'))
+      .map((m) => ({
+        value: m.value,
+        name: String(m.displayName || m.value).slice(0, 100),
+        description: String(m.description || '').slice(0, 200),
+        // 古い版など、ターミナルの /model でも奥にしまわれているもの。
+        more: Boolean(m.overflow),
+        efforts: effortsOf(m),
+      })),
+    defaultEfforts: fallback ? effortsOf(fallback) : EFFORT_LEVELS,
+  };
+}
+
+// ダッシュボードで新しい会話を始めるときは claude がまだ動いていないため、サーバの起動時に一覧だけ取りに行く。
+// MCP サーバは起こさず、会話も保存しない。会話を起こすたびの応答でも取り直す。
+function loadModelChoices() {
+  const requestId = `webui-models-${crypto.randomUUID()}`;
+  const proc = spawn(
+    'claude',
+    ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--no-session-persistence'],
+    { cwd: os.homedir(), stdio: ['pipe', 'pipe', 'ignore'] },
+  );
+  proc.on('error', () => {});
+  proc.stdin.on('error', () => {});
+  const timer = setTimeout(() => proc.kill(), 30000);
+  proc.once('exit', () => clearTimeout(timer));
+  readline.createInterface({ input: proc.stdout }).on('line', (line) => {
+    try {
+      const event = JSON.parse(line);
+      if (event.type === 'control_response' && event.response && event.response.request_id === requestId) {
+        updateModelChoices(event.response.response);
+        proc.stdin.end();
+        proc.kill();
+      }
+    } catch (e) {
+      // 一覧が取れなければ、選択欄が「既定」だけになる
+    }
+  });
+  proc.stdin.write(JSON.stringify({ type: 'control_request', request_id: requestId, request: { subtype: 'initialize' } }) + '\n');
+}
+
 function startProcess(session) {
   const proc = spawn(
     'claude',
@@ -290,6 +344,9 @@ function startProcess(session) {
       '--output-format', 'stream-json',
       '--verbose',
       ...(session.meta.hasConversation ? ['--resume', session.id] : ['--session-id', session.id]),
+      // 選ばなかったものは付けず、ターミナルと同じく設定ファイルの既定で動かす。
+      ...(session.meta.model ? ['--model', session.meta.model] : []),
+      ...(session.meta.effort ? ['--effort', session.meta.effort] : []),
       '--permission-mode', 'auto',
       '--mcp-config', JSON.stringify({
         mcpServers: {
@@ -328,6 +385,7 @@ function startProcess(session) {
       const event = JSON.parse(line);
       if (event.type === 'control_response' && event.response && event.response.request_id === session.initRequestId) {
         session.commands = commandsOf(event.response.response);
+        updateModelChoices(event.response.response);
         // 記録には残さない（開き直したときは webui_hello で渡す）。開いているタブにだけ送る。
         const data = `data: ${JSON.stringify({ type: 'webui_commands', commands: session.commands })}\n\n`;
         for (const res of session.clients) res.write(data);
@@ -1004,6 +1062,7 @@ server.listen(PORT, HOST, () => {
   const umask = process.umask(0o177);
   internalServer.listen(INTERNAL_SOCKET);
   process.umask(umask);
+  loadModelChoices();
   console.log(msg(serverLang(), 'log.defaultDir', { dir: DEFAULT_DIR }));
   console.log(msg(serverLang(), 'log.url', { url: `http://localhost:${PORT}/?t=${TOKEN}` }));
   if (LAN) {
