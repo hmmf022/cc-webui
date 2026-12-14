@@ -120,6 +120,10 @@ const STATIC_FILES = {
   '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/diff': ['diff.html', 'text/html; charset=utf-8'],
   '/diff.js': ['diff.js', 'text/javascript; charset=utf-8'],
+  // タブの印。会話の画面は、許可・回答待ちと応答中で色の違う印に差し替える（app.js）。
+  '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
+  '/favicon-busy.svg': ['favicon-busy.svg', 'image/svg+xml'],
+  '/favicon-wait.svg': ['favicon-wait.svg', 'image/svg+xml'],
 };
 
 const { isDirectory } = store;

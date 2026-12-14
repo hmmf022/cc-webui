@@ -23,6 +23,7 @@
   const modelText = document.getElementById('model-text');
   const effortText = document.getElementById('effort-text');
   const fileInput = document.getElementById('file-input');
+  const favicon = document.getElementById('favicon');
   // 合言葉の入れ直しで他のタブが読み直されても、書きかけの発言が消えないようにする（auth.js）。
   const draftKey = `draft:${sessionId}`;
   input.value = sessionStorage.getItem(draftKey) || '';
@@ -301,6 +302,9 @@
     // 別のタブで作業していても、タブの題名で許可待ち・応答中に気づけるようにする。
     const prefix = onlyQuestions ? t('chat.titleQuestion') : permissionCards.size > 0 ? t('chat.titlePermission') : busy ? t('chat.titleResponding') : '';
     document.title = `${prefix}${sessionTitle || t('chat.newTitle')} - Claude Code`;
+    // タブが細くなって題名が見えなくても気づけるよう、題名の印と同じ場面でタブの印の色も変える。
+    const icon = permissionCards.size > 0 ? '/favicon-wait.svg' : busy ? '/favicon-busy.svg' : '/favicon.svg';
+    if (favicon.getAttribute('href') !== icon) favicon.setAttribute('href', icon);
     renderActivity();
     lockModelSettings();
   };
