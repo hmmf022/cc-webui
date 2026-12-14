@@ -639,6 +639,8 @@ body.commit-list-mode .file-tree { display: none; }
 #context { margin-left: auto; flex-shrink: 0; white-space: nowrap; }
 /* 狭い画面では、入りきらない分が下の行に回る。 */
 #footer { flex-wrap: wrap; row-gap: 4px; }
+/* 上の margin で入力欄の枠（position: relative）の下の余白に重なるため、重なった部分も押せ、マウスを乗せられるよう手前に出す。 */
+#footer { position: relative; }
 /* 会話のモデルと effort は「Sonnet 5.5 / low」の文字だけを出す。透明な選択欄を文字に重ね、押すとその場で候補が開く。
    選択欄そのものを置くと、幅がいちばん長い候補に合わせて広がるため。 */
 .model-pick { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
