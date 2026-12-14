@@ -641,6 +641,17 @@ body.commit-list-mode .file-tree { display: none; }
 #footer { flex-wrap: wrap; row-gap: 4px; }
 /* 上の margin で入力欄の枠（position: relative）の下の余白に重なるため、重なった部分も押せ、マウスを乗せられるよう手前に出す。 */
 #footer { position: relative; }
+/* スマホ幅では、作業フォルダ・ブランチ・モデル・コンテキストを1行の要約にまとめ、押すと開く。
+   動いている作業の一覧は、閉じていても気づけるよう枠の外に出したまま、いちばん下に置く。 */
+#info-toggle { display: none; }
+@media (max-width: 480px) {
+  #info-toggle { display: flex; align-items: center; gap: 4px; flex: 1 1 100%; min-width: 0; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; font-weight: 400; text-align: left; }
+  #info-toggle::before { content: '▸'; flex-shrink: 0; }
+  #footer.info-open #info-toggle::before { content: '▾'; }
+  #info-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #footer:not(.info-open) > :is(#cwd, #branch, #model-row, #context) { display: none; }
+  #footer > #tasks { order: 1; }
+}
 /* 会話のモデルと effort は「Sonnet 5.5 / low」の文字だけを出す。透明な選択欄を文字に重ね、押すとその場で候補が開く。
    選択欄そのものを置くと、幅がいちばん長い候補に合わせて広がるため。 */
 .model-pick { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }

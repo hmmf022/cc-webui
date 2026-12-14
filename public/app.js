@@ -15,6 +15,9 @@
   const cwdEl = document.getElementById('cwd');
   const branchEl = document.getElementById('branch');
   const branchName = document.getElementById('branch-name');
+  const footerEl = document.getElementById('footer');
+  const infoToggle = document.getElementById('info-toggle');
+  const infoSummary = document.getElementById('info-summary');
   const statusEl = document.getElementById('status');
   const pendingEl = document.getElementById('pending');
   const tasksEl = document.getElementById('tasks');
@@ -376,7 +379,25 @@
     if (totalCost !== null) parts.push(`$${totalCost.toFixed(totalCost < 1 ? 4 : 2)}`);
     contextEl.hidden = parts.length === 0;
     contextEl.textContent = parts.join(t('chat.footerSeparator'));
+    renderInfoSummary();
   };
+  // スマホ幅では入力欄の下の情報を閉じておき、1行の要約（フォルダ名・モデルと effort・コンテキストの割合）だけを出す。
+  // 開け閉めはブラウザに覚えさせる。
+  function renderInfoSummary() {
+    const parts = [cwdEl.textContent, modelRow.hidden ? '' : `${modelText.textContent} / ${effortText.textContent}`];
+    if (contextTokens !== null && contextWindow) parts.push(`${Math.round((contextTokens / contextWindow) * 100)}%`);
+    infoSummary.textContent = parts.filter((p) => p !== '').join(t('chat.footerSeparator'));
+  }
+  const setInfoOpen = (open) => {
+    footerEl.classList.toggle('info-open', open);
+    infoToggle.setAttribute('aria-expanded', String(open));
+  };
+  setInfoOpen(localStorage.getItem('footerOpen') === '1');
+  infoToggle.addEventListener('click', () => {
+    const open = !footerEl.classList.contains('info-open');
+    setInfoOpen(open);
+    localStorage.setItem('footerOpen', open ? '1' : '0');
+  });
   const setContextUsage = (usage) => {
     if (!usage) return;
     contextTokens = (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0);
@@ -411,6 +432,7 @@
     const label = (select) => (select.selectedOptions[0] ? select.selectedOptions[0].textContent : '');
     modelText.textContent = modelSelect.value === '' && known.model ? known.model : label(modelSelect);
     effortText.textContent = effortSelect.value === '' && known.effort ? known.effort : label(effortSelect);
+    renderInfoSummary();
   };
   const showModelSettings = () => {
     modelRow.hidden = models.models.length === 0;
@@ -628,6 +650,7 @@
       // フォルダ名（パスの最後）だけを出す。全体は title で見られる。
       cwdEl.textContent = ev.cwd.replace(/\/+$/, '').split('/').pop() || ev.cwd;
       cwdEl.title = ev.cwd;
+      renderInfoSummary();
       sessionCwd = ev.cwd;
       openFolderEnabled = ev.openFolder === true;
       openFolderButton.hidden = !openFolderEnabled;
