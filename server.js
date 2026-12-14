@@ -900,9 +900,11 @@ async function handleRequest(req, res) {
       store.saveMeta(session.meta);
     } else {
       if (!session.meta.trashedAt) return deny(res, 409, 'not in trash');
+      // 止まるのを待つ前に一覧から外す。同じ claude の終わりを待っている発言（/send）が先に動き出しても、
+      // 会話がないと分かって起こし直さない（後で外すと、起こし直した claude が消した記録をまた書く）。
+      sessions.delete(session.id);
       await stopProcess(session, 'trash');
       for (const client of session.clients) client.end();
-      sessions.delete(session.id);
       store.deleteSessionRecords(session.id);
     }
     notifyDashboard();
@@ -1028,6 +1030,7 @@ async function handleRequest(req, res) {
     if (session.switchPending) {
       session.switchPending = false;
       if (isRunning(session)) await stopProcess(session, 'settings');
+      if (!sessions.has(session.id)) return deny(res, 404, 'no such session');
       const model = session.meta.model || '';
       const choice = modelChoices.models.find((m) => m.value === model);
       broadcast(session, { type: 'webui_model_switched', model, name: choice ? choice.name : model, effort: session.meta.effort || '' });
