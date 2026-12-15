@@ -38,8 +38,10 @@
   const draftKey = `draft:${sessionId}`;
   input.value = sessionStorage.getItem(draftKey) || '';
   sessionStorage.removeItem(draftKey);
+  // 送信待ちの発言（下の hold）も書きかけとして残す。接続が一瞬切れたときの読み直しで消えないようにするため。添付は残せない。
   window.addEventListener('beforeunload', () => {
-    if (input.value) sessionStorage.setItem(draftKey, input.value);
+    const text = [...held.map((h) => h.text), input.value].filter((s) => s !== '').join('\n');
+    if (text) sessionStorage.setItem(draftKey, text);
   });
   // 差分は会話と並べて見るため別のタブで開く。開いた先から元の画面は触らせない。
   document.getElementById('open-diff').addEventListener('click', () => {
@@ -978,9 +980,10 @@
   // 渡した後は claude が作業の区切りで読むか、応答が終わってから次の応答として読む（どちらになるかは claude が決める）。
   // 許可・質問の回答待ちの間は、カードに答えてから渡す。
   const HOLD_MS = 5000;
-  const restore = (h) => {
-    input.value = input.value ? `${h.text}\n${input.value}` : h.text;
-    pending = h.items.concat(pending);
+  // 戻す発言は送った順のまま、入力欄の今の文の前に入れる。
+  const restore = (list) => {
+    input.value = [...list.map((h) => h.text), input.value].filter((s) => s !== '').join('\n');
+    pending = list.flatMap((h) => h.items).concat(pending);
     renderPending();
   };
   const unhold = (h) => {
@@ -988,7 +991,7 @@
     clearTimeout(h.timer);
     held = held.filter((x) => x !== h);
     h.node.remove();
-    restore(h);
+    restore([h]);
     input.focus();
   };
   const flushHeld = async () => {
@@ -1006,8 +1009,16 @@
         }
         h.node.remove();
         if (detail) {
-          restore(h);
+          // 後ろの発言だけ先に届くと順序が入れ替わるため、送れなかった発言から後ろを全部戻す。
+          const rest = held;
+          held = [];
+          for (const x of rest) {
+            clearTimeout(x.timer);
+            x.node.remove();
+          }
+          restore([h, ...rest]);
           append(el('div', 'entry error-line', t('chat.sendFailed', { detail })));
+          break;
         } else {
           canFork = true;
           for (const p of h.items) URL.revokeObjectURL(p.url);
@@ -1038,22 +1049,28 @@
     }, HOLD_MS);
   };
 
+  // 送っている最中は入力欄がまだ空にならないため、続けて押された分は受け付けない（同じ発言を二重に送らない）。
+  let posting = false;
   const send = async () => {
     const text = input.value;
-    if (text.trim() === '' && pending.length === 0) return;
-    if (busy) {
+    if (posting || (text.trim() === '' && pending.length === 0)) return;
+    // 応答が終わっても送信待ちが残っている・渡している最中なら、後ろに並べる（先に送った発言より先に届かないようにする）。
+    if (busy || held.length > 0 || flushing) {
       if (permissionCards.size === 0) hold(text, pending);
       return;
     }
     setBusy(true);
     const sending = pending;
     let res;
+    posting = true;
     try {
       res = await post(text, sending);
     } catch (e) {
       setBusy(false);
       append(el('div', 'entry error-line', t('chat.sendFailed', { detail: e.message })));
       return;
+    } finally {
+      posting = false;
     }
     if (res.ok) {
       canFork = true;
