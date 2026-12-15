@@ -4,6 +4,8 @@
 
 A local-only chat interface for using [Claude Code](https://claude.com/claude-code) from your browser. It simply launches the `claude` command on your own machine and relays its input and output; authentication is Claude Code's own login. No external packages are used — only the Node.js standard library and browser APIs.
 
+<img width="1280" height="800" alt="ccw-readme-en" src="https://github.com/user-attachments/assets/a995376b-1be5-4ad4-97e9-a9d503f01a2d" />
+
 The UI is shown in English or Japanese, following your browser's language setting.
 
 ## Features
