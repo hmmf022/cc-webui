@@ -161,8 +161,14 @@ function detectFolderCandidates(id) {
   if (!file) return { found: false, candidates: [] };
   const projectDirName = path.basename(path.dirname(file));
   const cwds = new Set();
+  // 会話の名前。ターミナルの Claude Code が自動で付けるもの（agent-name）を優先し、無ければ /rename などで
+  // 付けたもの（custom-title）を使う。どちらも付け直すたびに行が足されるため、最後の行を取る。
+  let agentName = '';
+  let customTitle = '';
   for (const record of readJsonLines(file)) {
     if (typeof record.cwd === 'string') cwds.add(record.cwd);
+    if (record.type === 'agent-name' && typeof record.agentName === 'string') agentName = record.agentName;
+    if (record.type === 'custom-title' && typeof record.customTitle === 'string') customTitle = record.customTitle;
   }
   const candidates = [...cwds].filter((cwd) => encodeProjectDir(cwd) === projectDirName && isDirectory(cwd));
   // 一覧の題名には、Web UI の会話と同じく最初の発言を使う。読めなくても追加はできる。
@@ -173,7 +179,7 @@ function detectFolderCandidates(id) {
   } catch (e) {
     title = '';
   }
-  return { found: true, candidates, title };
+  return { found: true, candidates, title, name: agentName || customTitle };
 }
 
 // <task-notification> や <command-name>、[Request interrupted by user] などは Claude Code が差し込む行で、

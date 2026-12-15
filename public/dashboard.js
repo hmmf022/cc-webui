@@ -154,7 +154,13 @@
         });
         cwd.append(' ', open);
       }
-      meta.append(el('span', 'state', STATUS_LABELS[s.status] || s.status), el('span', 'time', formatTime(s.updatedAt)), cwd);
+      meta.append(el('span', 'state', STATUS_LABELS[s.status] || s.status), el('span', 'time', formatTime(s.updatedAt)));
+      if (s.name) {
+        const name = el('span', 'name', s.name);
+        name.title = t('session.nameTitle');
+        meta.append(name);
+      }
+      meta.append(cwd);
       const actions = el('div', 'card-actions');
       if (showTrash) {
         actions.append(

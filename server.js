@@ -162,9 +162,21 @@ function registerSession(meta, history) {
   return session;
 }
 
+// Claude Code での会話の名前（claude -n）。ターミナルの /resume の一覧や、別の会話から送るときの宛先に出る。
+// 題名（最初の発言）は会話を作った後に決まり、名前は最初の起動で渡すため、題名とは別に打ちやすい英字3文字＋数字3文字を付ける。
+// cc-webui の会話どうしでは重ねない。
+function newSessionName() {
+  const used = new Set([...sessions.values()].map((s) => s.meta.name));
+  for (;;) {
+    const letters = Array.from({ length: 3 }, () => String.fromCharCode(97 + crypto.randomInt(26))).join('');
+    const name = `${letters}${String(crypto.randomInt(1000)).padStart(3, '0')}`;
+    if (!used.has(name)) return name;
+  }
+}
+
 function createNewSession(cwd, settings = {}) {
   const now = new Date().toISOString();
-  const meta = { id: crypto.randomUUID(), cwd, title: '', origin: 'webui', hasConversation: false, createdAt: now, updatedAt: now, ...settings };
+  const meta = { id: crypto.randomUUID(), cwd, title: '', name: newSessionName(), origin: 'webui', hasConversation: false, createdAt: now, updatedAt: now, ...settings };
   store.saveMeta(meta);
   return registerSession(meta, []);
 }
@@ -210,6 +222,7 @@ const summaryOf = (session) => ({
   id: session.id,
   cwd: session.cwd,
   title: session.meta.title,
+  name: session.meta.name || '',
   origin: session.meta.origin,
   status: statusOf(session),
   createdAt: session.meta.createdAt,
@@ -404,6 +417,9 @@ function startProcess(session) {
       // 選ばなかったものは付けず、ターミナルと同じく設定ファイルの既定で動かす。
       ...(session.meta.model ? ['--model', session.meta.model] : []),
       ...(session.meta.effort ? ['--effort', session.meta.effort] : []),
+      // 名前は会話記録ができる前（最初の起動）にだけ渡す。記録に残り、--resume では付けなくても引き継がれる（実機で確認）。
+      // 毎回渡すと、ターミナルで付け直した名前を戻してしまう。
+      ...(!session.meta.hasConversation && session.meta.name ? ['-n', session.meta.name] : []),
       '--permission-mode', 'auto',
       '--mcp-config', JSON.stringify({
         mcpServers: {
@@ -482,6 +498,12 @@ function startProcess(session) {
         sendBranch(session, () => session.clients);
       }
       if (event.type === 'rate_limit_event') updateRateLimits(event.rate_limit_info);
+      // 入力欄の /rename で名前が変わった。画面に出す名前を合わせる。
+      if (event.type === 'system' && event.subtype === 'session_title_changed' && typeof event.title === 'string' && event.title !== ''
+        && event.title !== session.meta.name) {
+        touchMeta(session, { name: event.title });
+        notifyDashboard();
+      }
       if (event.type === 'system' && event.subtype === 'background_tasks_changed') {
         session.backgroundTasks = Array.isArray(event.tasks) ? event.tasks : [];
         // 一覧の [ゴミ箱] を、作業が終わったら押せるようにする。
@@ -932,7 +954,7 @@ async function handleAddSession(req, res, url) {
   if (!isDirectory(cwd)) return deny(res, 400, msg(langOf(req), 'err.noFolder', { dir: cwd }));
 
   const now = new Date().toISOString();
-  const meta = { id, cwd: path.resolve(cwd), title: detected.title, origin: 'added', hasConversation: true, createdAt: now, updatedAt: now };
+  const meta = { id, cwd: path.resolve(cwd), title: detected.title, ...(detected.name ? { name: detected.name } : {}), origin: 'added', hasConversation: true, createdAt: now, updatedAt: now };
   store.saveMeta(meta);
   registerSession(meta, null);
   notifyDashboard();
@@ -950,7 +972,7 @@ async function handleEvents(req, res, url) {
     'Cache-Control': 'no-store',
     Connection: 'keep-alive',
   });
-  res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN, contextWindow: session.meta.contextWindow || null, openFolder: OPEN_FOLDER, commands: session.commands || [], ...choicesFor(session), model: session.meta.model || '', effort: session.meta.effort || '', seenDefaults: session.meta.seenDefaults || null, canFork: Boolean(session.meta.hasConversation) })}\n\n`);
+  res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, name: session.meta.name || '', running: isRunning(session), fileToken: FILE_TOKEN, contextWindow: session.meta.contextWindow || null, openFolder: OPEN_FOLDER, commands: session.commands || [], ...choicesFor(session), model: session.meta.model || '', effort: session.meta.effort || '', seenDefaults: session.meta.seenDefaults || null, canFork: Boolean(session.meta.hasConversation) })}\n\n`);
   for (const event of ensureHistory(session)) res.write(`data: ${JSON.stringify(event)}\n\n`);
   // ターミナルの会話などはターンの終わり（result）が記録に残らず、再送だけでは応答中のまま見えるため、今の状態を送る。
   res.write(`data: ${JSON.stringify({ type: 'webui_state', responding: session.turnActive, running: isRunning(session), tasks: session.backgroundTasks })}\n\n`);

@@ -13,6 +13,11 @@
   let commands = [];
   const sendButton = document.getElementById('send');
   const cwdEl = document.getElementById('cwd');
+  const sessionNameEl = document.getElementById('session-name');
+  const showSessionName = (name) => {
+    sessionNameEl.textContent = name || '';
+    sessionNameEl.hidden = !name;
+  };
   const branchEl = document.getElementById('branch');
   const branchName = document.getElementById('branch-name');
   const footerEl = document.getElementById('footer');
@@ -653,6 +658,7 @@
       // フォルダ名（パスの最後）だけを出す。全体は title で見られる。
       cwdEl.textContent = ev.cwd.replace(/\/+$/, '').split('/').pop() || ev.cwd;
       cwdEl.title = ev.cwd;
+      showSessionName(ev.name);
       renderInfoSummary();
       sessionCwd = ev.cwd;
       openFolderEnabled = ev.openFolder === true;
@@ -733,6 +739,8 @@
         }
       } else if (ev.subtype === 'background_tasks_changed') {
         setTasks(ev.tasks);
+      } else if (ev.subtype === 'session_title_changed') {
+        showSessionName(ev.title);
       } else if (ev.subtype === 'permission_denied' && !toolUseIdsAskedByCard.has(ev.tool_use_id)) {
         append(el('div', 'entry error-line', t('chat.blocked', { tool: ev.tool_name, reason: ev.decision_reason || ev.message || '' })));
       }
