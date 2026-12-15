@@ -1,0 +1,223 @@
+#!/usr/bin/env node
+'use strict';
+
+// テスト用の偽の claude。server.js が使う stream-json のやり取りと、会話記録の書き出しだけを真似る。
+// 発言の本文に次の指示を書くと、その動きをする（複数可、空白区切り）。
+//   wait:<名前>        合図のファイル <名前> ができるまで、応答中のまま待つ
+//   ask:<道具名>       permission-mcp.js 経由で許可を問い合わせ、答えを返事に書く
+//   bg:on / bg:off     バックグラウンド作業を 1 件ある／ない状態にする
+//   bgwhen:<名前>      返事は待たずに終え、合図のファイル <名前> ができたらバックグラウンド作業を 1 件ある状態にする
+//   holdexit:<名前>    以後、終わる指示（SIGTERM・入力の終わり）を受けても、合図のファイル <名前> ができるまで終わらない
+//   ratelimit          使用量の通知を出す
+// 合図のファイルは FAKE_SIGNAL_DIR に置く。時間で進めると、機械が重いときにテストの確かめが間に合わないため。
+// 起動ごとに引数と作業フォルダを FAKE_CLAUDE_LOG に 1 行ずつ書く（テストが起動の有無と引数を確かめる）。
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const readline = require('readline');
+const { spawn } = require('child_process');
+
+const argv = process.argv.slice(2);
+const argOf = (name) => {
+  const i = argv.indexOf(name);
+  return i >= 0 ? argv[i + 1] : undefined;
+};
+
+if (process.env.FAKE_CLAUDE_LOG) {
+  fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ pid: process.pid, cwd: process.cwd(), argv }) + '\n');
+}
+
+const MODELS = [
+  { value: 'default', displayName: 'Default', description: 'default model', resolvedModel: 'fake-opus-1', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high'] },
+  { value: 'opus', displayName: 'Fake Opus', description: 'big', resolvedModel: 'fake-opus-1', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'max'] },
+  { value: 'haiku', displayName: 'Fake Haiku', description: 'small', resolvedModel: 'fake-haiku-1', supportsEffort: false },
+];
+const COMMANDS = [
+  { name: 'review', description: 'Review code', argumentHint: '[path]' },
+  { name: 'clear', description: 'Clear conversation' },
+];
+
+const persist = !argv.includes('--no-session-persistence');
+const sessionId = argOf('--session-id') || argOf('--resume') || crypto.randomUUID();
+const modelArg = argOf('--model') || '';
+const model = (MODELS.find((m) => m.value === modelArg) || MODELS[0]).resolvedModel;
+const effort = argOf('--effort') || '';
+const configDir = process.env.CLAUDE_CONFIG_DIR;
+const transcript = configDir
+  ? path.join(configDir, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`)
+  : null;
+
+const send = (event) => process.stdout.write(JSON.stringify(event) + '\n');
+let lastUuid = null;
+function record(fields) {
+  if (!persist || !transcript) return null;
+  const uuid = crypto.randomUUID();
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  fs.appendFileSync(transcript, JSON.stringify({
+    parentUuid: lastUuid, isSidechain: false, cwd: process.cwd(), sessionId, uuid, timestamp: new Date().toISOString(), ...fields,
+  }) + '\n');
+  lastUuid = uuid;
+  return uuid;
+}
+
+// --fork-session は、元の会話の記録を分岐点（--resume-session-at の uuid）まで新しい ID で写す。
+if (persist && transcript && argv.includes('--fork-session')) {
+  const source = path.join(path.dirname(transcript), `${argOf('--resume')}.jsonl`);
+  const until = argOf('--resume-session-at');
+  const out = [];
+  for (const line of fs.readFileSync(source, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    const r = JSON.parse(line);
+    out.push(JSON.stringify({ ...r, sessionId }));
+    lastUuid = r.uuid;
+    if (r.uuid === until) break;
+  }
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  fs.writeFileSync(transcript, out.join('\n') + '\n');
+}
+
+let exitGate = null;
+const exitWhenAllowed = () => (exitGate ? whenSignal(exitGate) : Promise.resolve()).then(() => process.exit(0));
+process.on('SIGTERM', exitWhenAllowed);
+
+// 許可の問い合わせ先。--mcp-config の webui サーバ（permission-mcp.js）を、最初に問い合わせるときに起こす。
+let mcp = null;
+function startMcp() {
+  const config = JSON.parse(argOf('--mcp-config') || '{}');
+  const server = config.mcpServers && config.mcpServers.webui;
+  if (!server) throw new Error('no webui mcp server');
+  const proc = spawn(server.command, server.args || [], { env: { ...process.env, ...(server.env || {}) }, stdio: ['pipe', 'pipe', 'inherit'] });
+  const waiting = new Map();
+  readline.createInterface({ input: proc.stdout }).on('line', (line) => {
+    const msg = JSON.parse(line);
+    const resolve = waiting.get(msg.id);
+    if (resolve) {
+      waiting.delete(msg.id);
+      resolve(msg);
+    }
+  });
+  let nextId = 1;
+  const call = (method, params) => new Promise((resolve) => {
+    const id = nextId++;
+    waiting.set(id, resolve);
+    proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+  const ready = call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake', version: '0' } });
+  return { proc, call, ready };
+}
+
+async function askPermission(toolName, input, toolUseId) {
+  if (!mcp) mcp = startMcp();
+  await mcp.ready;
+  const res = await mcp.call('tools/call', { name: 'approve', arguments: { tool_name: toolName, input, tool_use_id: toolUseId } });
+  return JSON.parse(res.result.content[0].text);
+}
+
+const toolInput = (tool) => {
+  if (tool === 'AskUserQuestion') return { questions: [{ question: 'Pick one', options: [{ label: 'A' }, { label: 'B' }] }] };
+  if (tool === 'ExitPlanMode') return { plan: 'the plan' };
+  return { command: 'echo hi' };
+};
+
+function assistant(content) {
+  const message = { id: `msg_${crypto.randomUUID()}`, role: 'assistant', model, content, usage: { input_tokens: 10, output_tokens: 5 } };
+  const uuid = record({ type: 'assistant', message, ...(effort ? { effort } : {}) });
+  send({ type: 'assistant', message, uuid, session_id: sessionId });
+}
+
+let backgroundTasks = [];
+let interrupted = null;
+
+function whenSignal(name) {
+  const file = path.join(process.env.FAKE_SIGNAL_DIR || '', name);
+  return new Promise((resolve) => {
+    const timer = setInterval(() => {
+      if (!fs.existsSync(file)) return;
+      clearInterval(timer);
+      resolve();
+    }, 10);
+  });
+}
+
+// 中断されたら、待っている途中でも抜ける。
+function interruptible(promise) {
+  return Promise.race([promise, new Promise((resolve) => { interrupted = resolve; })]);
+}
+
+async function runTurn(text) {
+  record({ type: 'user', message: { role: 'user', content: text } });
+  send({ type: 'system', subtype: 'init', model, session_id: sessionId, cwd: process.cwd() });
+  const started = Date.now();
+  const words = text.split(/\s+/);
+  let stopped = false;
+  const replies = [];
+  for (const word of words) {
+    const [cmd, arg] = word.split(':');
+    if (cmd === 'wait') {
+      stopped = (await interruptible(whenSignal(arg))) === 'interrupt';
+    } else if (cmd === 'ask') {
+      const toolUseId = `toolu_${crypto.randomUUID().replace(/-/g, '')}`;
+      const input = toolInput(arg);
+      assistant([{ type: 'tool_use', id: toolUseId, name: arg, input }]);
+      const decision = await interruptible(askPermission(arg, input, toolUseId));
+      if (decision === 'interrupt') {
+        stopped = true;
+      } else {
+        const detail = decision.behavior === 'allow'
+          ? `allow ${JSON.stringify(decision.updatedInput)}`
+          : `deny ${decision.message}`;
+        const result = { type: 'tool_result', tool_use_id: toolUseId, content: detail };
+        record({ type: 'user', message: { role: 'user', content: [result] } });
+        send({ type: 'user', message: { role: 'user', content: [result] } });
+        replies.push(`decision: ${detail}`);
+      }
+    } else if (cmd === 'bg') {
+      backgroundTasks = arg === 'on' ? [{ id: 'task-1', type: 'local_bash', description: 'background job' }] : [];
+      send({ type: 'system', subtype: 'background_tasks_changed', tasks: backgroundTasks });
+    } else if (cmd === 'bgwhen') {
+      whenSignal(arg).then(() => {
+        backgroundTasks = [{ id: 'task-2', type: 'local_bash', description: 'late job' }];
+        send({ type: 'system', subtype: 'background_tasks_changed', tasks: backgroundTasks });
+      });
+    } else if (cmd === 'holdexit') {
+      exitGate = arg;
+    } else if (cmd === 'ratelimit') {
+      send({ type: 'rate_limit_event', rate_limit_info: { unifiedWindows: { five_hour: { utilization: 0.25, resetsAt: 1900000000, status: 'allowed' } } } });
+    }
+    if (stopped) break;
+  }
+  interrupted = null;
+  if (!stopped) assistant([{ type: 'text', text: [`echo: ${text}`, ...replies].join('\n') }]);
+  send({
+    type: 'result',
+    subtype: stopped ? 'error_during_execution' : 'success',
+    duration_ms: Date.now() - started,
+    total_cost_usd: 0.01,
+    num_turns: 1,
+    modelUsage: { [model]: { contextWindow: 200000 } },
+    session_id: sessionId,
+  });
+}
+
+// 発言は 1 つずつ順に処理する（返事の途中に届いた発言は、終わってから扱う）。
+let queue = Promise.resolve();
+const userText = (content) => (typeof content === 'string'
+  ? content
+  : content.filter((b) => b.type === 'text' && !b.text.startsWith('<')).map((b) => b.text).join('\n'));
+
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.type === 'control_request' && msg.request.subtype === 'initialize') {
+    send({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: { models: MODELS, commands: COMMANDS } } });
+  } else if (msg.type === 'control_request' && msg.request.subtype === 'interrupt') {
+    if (interrupted) interrupted('interrupt');
+    send({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id } });
+  } else if (msg.type === 'user') {
+    queue = queue.then(() => runTurn(userText(msg.message.content)));
+  }
+}).on('close', () => {
+  queue.then(() => {
+    if (mcp) mcp.proc.kill();
+    exitWhenAllowed();
+  });
+});

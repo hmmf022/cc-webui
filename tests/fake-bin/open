@@ -1,0 +1,3 @@
+#!/bin/sh
+# テスト用。フォルダを開く代わりに、呼ばれた名前と引数を FAKE_OPEN_LOG に書く。
+printf '%s %s\n' "$(basename "$0")" "$*" >> "${FAKE_OPEN_LOG:-/dev/null}"
