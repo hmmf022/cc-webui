@@ -8,6 +8,18 @@ A local-only chat interface for using [Claude Code](https://claude.com/claude-co
 
 The UI is shown in English or Japanese, following your browser's language setting.
 
+## Quick Start
+
+Requires Node.js and Claude Code (the `claude` command on your PATH, logged in).
+
+```bash
+git clone https://github.com/hmmf022/cc-webui.git
+cd cc-webui
+node server.js /path/to/project
+```
+
+Open the URL printed on startup in your browser. See [Usage](#usage) for details.
+
 ## Features
 
 - **Chat**: Replies are rendered as Markdown. Tool calls and their results are hidden by default; the Tools button in the header shows them collapsed. While Claude is responding, a spinner and the running tool are shown at the end of the conversation. Running subagents and background commands are listed below the input box (two or more are collapsed into a count that opens on click). Context usage and the conversation's total cost (e.g. Context 30k / 1M (3%) · $0.12) are shown at the right end below the input box. The cost is at API list prices. The working folder's name (hover for the full path) and the git branch are shown at the left below the input box; the branch is checked again after each reply. On narrow screens, the folder, branch, model and context are folded into one line such as "▸ my-project · Opus 5.5 / high · 3%"; tap it to expand. Slash commands such as `/context` work; `/clear`, `/reset`, `/new`, `/help` and `/status` are not available. Shell mode (starting input with `!` in the terminal) is not available either: the input is sent to Claude as a normal message. Claude decides whether to run the command with its own tool, and auto mode checks still apply when it does. Typing `/` at the start of the input box shows matching commands with descriptions (choose with ↑↓, insert with Enter or Tab). Right after the server restarts, candidates appear only after you send one message in that conversation. Compaction is shown as a "Conversation compacted" line
