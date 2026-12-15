@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Codex</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/theme.js"></script>
+</head>
+<body class="chat">
+  <header>
+    <a href="/">一覧</a>
+    <span id="title" class="title"></span>
+    <span id="cwd" class="meta"></span>
+    <button id="theme-toggle" type="button" aria-label="明るい／暗い" aria-pressed="false">
+      <svg class="sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      <svg class="moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+    </button>
+  </header>
+  <div id="log"></div>
+  <footer>
+    <form id="send-form">
+      <textarea id="input" placeholder="codex への発言（Ctrl+Enter で送信）"></textarea>
+      <button id="send" type="submit" class="primary">送信</button>
+      <button id="stop" type="button" hidden>停止</button>
+    </form>
+    <p id="working" class="hint" hidden>codex が作業中…</p>
+  </footer>
+  <script src="/common.js"></script>
+  <script src="/markdown.js"></script>
+  <script src="/chat.js"></script>
+</body>
+</html>
