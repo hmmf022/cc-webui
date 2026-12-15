@@ -283,6 +283,14 @@ function localCommandOutput(record) {
   return text ? { type: 'assistant', message: { content: [{ type: 'text', text }] }, ts: record.timestamp || '' } : null;
 }
 
+// 応答の途中に届き、その場で読まれた発言。通常の発言の行ではなく attachment の行として、送った時刻付きで残る（2.1.347 で確認）。
+// 読まれる前に応答が終わった発言は、次の応答の通常の発言の行になるため、ここには来ない。
+function queuedPrompt(record) {
+  const queued = record.type === 'attachment' ? record.attachment : null;
+  if (!queued || queued.type !== 'queued_command') return null;
+  return typeof queued.prompt === 'string' || Array.isArray(queued.prompt) ? queued.prompt : null;
+}
+
 // 圧縮の区切り。応答中に流れる system の compact_boundary と同じ形にする（記録ではキー名が camelCase）。
 function compactBoundary(record) {
   if (record.type !== 'system' || record.subtype !== 'compact_boundary') return null;
@@ -314,8 +322,9 @@ function transcriptToEvents(file, until = null) {
       events.push(output);
       continue;
     }
-    if (!record.message || (record.type !== 'user' && record.type !== 'assistant')) continue;
-    const content = record.message.content;
+    const queued = queuedPrompt(record);
+    if (!queued && (!record.message || (record.type !== 'user' && record.type !== 'assistant'))) continue;
+    const content = queued || record.message.content;
     const ts = record.timestamp || '';
     if (record.type === 'assistant') {
       // 中断後の再開時に Claude Code が穴埋めで書く返答（No response requested. 等）。
