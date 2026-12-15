@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { startServer, waitFor } = require('./helpers/server');
 
 let server;
@@ -213,5 +214,35 @@ test('使用量の通知はダッシュボードに届く', async () => {
   } finally {
     stream.close();
     dash.close();
+  }
+});
+
+test('応答の途中に読まれた発言（attachment の行）も、読み直しで送った位置に出す', async () => {
+  const id = crypto.randomUUID();
+  const file = server.transcriptPath(id);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const at = (sec) => `2026-01-01T00:00:${String(sec).padStart(2, '0')}.000Z`;
+  const line = (timestamp, fields) => ({ cwd: server.dirs.work, sessionId: id, isSidechain: false, uuid: crypto.randomUUID(), timestamp, ...fields });
+  const queued = (timestamp, prompt) => line(timestamp, { type: 'attachment', attachment: { type: 'queued_command', prompt, commandMode: 'prompt' } });
+  // 実物と同じく、attachment の行は claude が読んだ位置（道具の結果の後）に、送った時刻付きで書かれる。
+  const lines = [
+    line(at(0), { type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'run sleep' }] } }),
+    line(at(1), { type: 'assistant', message: { role: 'assistant', model: 'fake-opus-1', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'sleep 8' } }] } }),
+    line(at(9), { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: '' }] } }),
+    queued(at(3), [{ type: 'text', text: 'also BANANA' }, { type: 'text', text: 'second line' }]),
+    queued(at(4), 'string form'),
+    line(at(10), { type: 'assistant', message: { role: 'assistant', model: 'fake-opus-1', content: [{ type: 'text', text: 'APPLE\nBANANA' }] } }),
+  ];
+  fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  assert.strictEqual((await server.post('/api/sessions/add', { id })).status, 200);
+
+  const stream = await server.events(id);
+  try {
+    await stream.next((e) => e.type === 'webui_state');
+    const shown = stream.events.filter((e) => ['webui_user', 'assistant', 'user'].includes(e.type))
+      .map((e) => (e.type === 'webui_user' ? `say:${e.text}` : e.type === 'user' ? 'tool_result' : e.message.content[0].type));
+    assert.deepStrictEqual(shown, ['say:run sleep', 'tool_use', 'say:also BANANA\nsecond line', 'say:string form', 'tool_result', 'text']);
+  } finally {
+    stream.close();
   }
 });
