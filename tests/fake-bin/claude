@@ -9,6 +9,8 @@
 //   bgwhen:<名前>      返事は待たずに終え、合図のファイル <名前> ができたらバックグラウンド作業を 1 件ある状態にする
 //   holdexit:<名前>    以後、終わる指示（SIGTERM・入力の終わり）を受けても、合図のファイル <名前> ができるまで終わらない
 //   ratelimit          使用量の通知を出す
+// 発言が「/rename <名前>」なら、本物と同じく API を呼ばずに名前を変え、session_title_changed を出す。
+// -n <名前> で起動すると、最初の発言のときに会話記録へ名前を書く（本物も会話記録ができるまで書かない）。
 // 合図のファイルは FAKE_SIGNAL_DIR に置く。時間で進めると、機械が重いときにテストの確かめが間に合わないため。
 // 起動ごとに引数と作業フォルダを FAKE_CLAUDE_LOG に 1 行ずつ書く（テストが起動の有無と引数を確かめる）。
 const fs = require('fs');
@@ -42,6 +44,7 @@ const sessionId = argOf('--session-id') || argOf('--resume') || crypto.randomUUI
 const modelArg = argOf('--model') || '';
 const model = (MODELS.find((m) => m.value === modelArg) || MODELS[0]).resolvedModel;
 const effort = argOf('--effort') || '';
+let pendingName = argOf('-n') || argOf('--name') || '';
 const configDir = process.env.CLAUDE_CONFIG_DIR;
 const transcript = configDir
   ? path.join(configDir, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`)
@@ -119,6 +122,16 @@ const toolInput = (tool) => {
   return { command: 'echo hi' };
 };
 
+// 名前の行は、本物と同じく uuid の連なりに入れない。
+function recordName(name) {
+  if (!persist || !transcript) return;
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  fs.appendFileSync(transcript, [
+    JSON.stringify({ type: 'custom-title', customTitle: name, sessionId }),
+    JSON.stringify({ type: 'agent-name', agentName: name, sessionId }),
+  ].join('\n') + '\n');
+}
+
 function assistant(content) {
   const message = { id: `msg_${crypto.randomUUID()}`, role: 'assistant', model, content, usage: { input_tokens: 10, output_tokens: 5 } };
   const uuid = record({ type: 'assistant', message, ...(effort ? { effort } : {}) });
@@ -145,6 +158,17 @@ function interruptible(promise) {
 }
 
 async function runTurn(text) {
+  if (pendingName) {
+    recordName(pendingName);
+    pendingName = '';
+  }
+  const rename = /^\/rename (.+)$/.exec(text.trim());
+  if (rename) {
+    recordName(rename[1].trim());
+    send({ type: 'system', subtype: 'session_title_changed', title: rename[1].trim(), session_id: sessionId });
+    send({ type: 'result', subtype: 'success', duration_ms: 0, total_cost_usd: 0, num_turns: 0, session_id: sessionId });
+    return;
+  }
   record({ type: 'user', message: { role: 'user', content: text } });
   send({ type: 'system', subtype: 'init', model, session_id: sessionId, cwd: process.cwd() });
   const started = Date.now();
