@@ -154,6 +154,9 @@
 
   const toolNames = new Map();
   const permissionCards = new Map();
+  // 応答中に送って、claude に渡すのを待っている発言（下の hold を参照）。
+  let held = [];
+  let flushing = false;
   // カードで拒否した操作は permission_denied も届くため、赤字の重複表示を避ける。
   const toolUseIdsAskedByCard = new Set();
   let busy = false;
@@ -320,6 +323,7 @@
     if (favicon.getAttribute('href') !== icon) favicon.setAttribute('href', icon);
     renderActivity();
     lockModelSettings();
+    if (held.length > 0 && permissionCards.size === 0) flushHeld();
   };
 
   // 許可・質問の回答待ちは Claude が止まっているので出さない（カードの方を見てもらう）。
@@ -961,19 +965,91 @@
     reader.readAsDataURL(file);
   });
 
+  const post = async (text, items) => {
+    const files = await Promise.all(items.map(async (p) => ({ name: p.file.name, data: await toBase64(p.file) })));
+    return fetch(`/send?${sessionQuery}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-WebUI-Token': token },
+      body: JSON.stringify({ text, attachments: files }),
+    });
+  };
+
+  // 応答中の発言は、誤字に気づいたときに取り消せるよう、少し待ってから claude に渡す。
+  // 渡した後は claude が作業の区切りで読むか、応答が終わってから次の応答として読む（どちらになるかは claude が決める）。
+  // 許可・質問の回答待ちの間は、カードに答えてから渡す。
+  const HOLD_MS = 5000;
+  const restore = (h) => {
+    input.value = input.value ? `${h.text}\n${input.value}` : h.text;
+    pending = h.items.concat(pending);
+    renderPending();
+  };
+  const unhold = (h) => {
+    if (!held.includes(h)) return;
+    clearTimeout(h.timer);
+    held = held.filter((x) => x !== h);
+    h.node.remove();
+    restore(h);
+    input.focus();
+  };
+  const flushHeld = async () => {
+    if (flushing) return;
+    flushing = true;
+    try {
+      while (held.length > 0 && held[0].ready && permissionCards.size === 0) {
+        const h = held.shift();
+        let detail = '';
+        try {
+          const res = await post(h.text, h.items);
+          if (!res.ok) detail = `${res.status} ${await res.text()}`;
+        } catch (e) {
+          detail = e.message;
+        }
+        h.node.remove();
+        if (detail) {
+          restore(h);
+          append(el('div', 'entry error-line', t('chat.sendFailed', { detail })));
+        } else {
+          canFork = true;
+          for (const p of h.items) URL.revokeObjectURL(p.url);
+        }
+      }
+    } finally {
+      flushing = false;
+    }
+  };
+  const hold = (text, items) => {
+    const h = { text, items, ready: false, node: entry('held', t('chat.you')) };
+    if (text.trim() !== '') h.node.appendChild(el('div', 'text', text));
+    if (items.length) h.node.appendChild(el('div', 'held-files', items.map((p) => p.file.name).join(', ')));
+    const bar = el('div', 'held-bar', t('chat.heldWaiting'));
+    const cancel = el('button', 'plain held-cancel', t('chat.heldCancel'));
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => unhold(h));
+    bar.appendChild(cancel);
+    h.node.appendChild(bar);
+    append(h.node);
+    held.push(h);
+    input.value = '';
+    pending = [];
+    renderPending();
+    h.timer = setTimeout(() => {
+      h.ready = true;
+      flushHeld();
+    }, HOLD_MS);
+  };
+
   const send = async () => {
     const text = input.value;
-    if (busy || (text.trim() === '' && pending.length === 0)) return;
+    if (text.trim() === '' && pending.length === 0) return;
+    if (busy) {
+      if (permissionCards.size === 0) hold(text, pending);
+      return;
+    }
     setBusy(true);
     const sending = pending;
     let res;
     try {
-      const files = await Promise.all(sending.map(async (p) => ({ name: p.file.name, data: await toBase64(p.file) })));
-      res = await fetch(`/send?${sessionQuery}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-WebUI-Token': token },
-        body: JSON.stringify({ text, attachments: files }),
-      });
+      res = await post(text, sending);
     } catch (e) {
       setBusy(false);
       append(el('div', 'entry error-line', t('chat.sendFailed', { detail: e.message })));

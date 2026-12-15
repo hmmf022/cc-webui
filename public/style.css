@@ -118,7 +118,8 @@ main {
 .entry { margin-bottom: 16px; }
 .entry .label { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
 .text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.user .text {
+.user .text,
+.held .text {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -126,6 +127,10 @@ main {
   box-shadow: var(--shadow);
 }
 .assistant .text { padding: 4px 0; }
+.held .text { border-style: dashed; box-shadow: none; color: var(--muted); }
+.held-files { margin-top: 4px; color: var(--muted); font-size: 13px; }
+.held-bar { display: flex; gap: 8px; align-items: center; margin-top: 4px; color: var(--muted); font-size: 12px; }
+.held-bar button.held-cancel { padding: 0 8px; line-height: 1.6; }
 details {
   background: var(--surface);
   border: 1px solid var(--border);
