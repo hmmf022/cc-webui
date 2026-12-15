@@ -703,6 +703,438 @@ function findSession(url, res) {
   return session;
 }
 
+async function serveStatic(req, res, url) {
+  const [file, type] = STATIC_FILES[url.pathname];
+  return sendFile(res, path.join(PUBLIC_DIR, file), {
+    'Content-Type': type,
+    // claude の出力に HTML が混ざっても実行されないよう、外部読み込みとインラインスクリプトを禁止する。
+    // blob: は送る前の添付のサムネイル用。blob の URL はこの画面のスクリプトしか作れない。
+    'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Cache-Control': 'no-store',
+  });
+}
+
+async function handleDashboardEvents(req, res, url) {
+  if (!tokenMatches(url.searchParams.get('t'))) return deny(res, 403, 'bad token');
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-store',
+    Connection: 'keep-alive',
+  });
+  res.write(`data: ${JSON.stringify({ type: 'config', defaultDir: DEFAULT_DIR, openFolder: OPEN_FOLDER })}\n\n`);
+  res.write(modelsMessage(modelChoices));
+  // 見直して変わったものは、ほかに開いているダッシュボードにも送る。
+  if (refreshFromDisk()) notifyDashboard();
+  res.write(`data: ${JSON.stringify({ type: 'sessions', sessions: listSessions() })}\n\n`);
+  if (rateLimits) res.write(limitsMessage());
+  dashboardClients.add(res);
+  req.on('close', () => dashboardClients.delete(res));
+  return;
+}
+
+async function handleCreateSession(req, res, url) {
+  if (!checkBrowserPost(req, res)) return;
+  let body;
+  try {
+    body = await readJsonBody(req, 64 * 1024);
+  } catch (e) {
+    return deny(res, 400, 'bad body');
+  }
+  const cwd = typeof body.cwd === 'string' && body.cwd.trim() !== '' ? path.resolve(body.cwd.trim()) : DEFAULT_DIR;
+  if (!path.isAbsolute(body.cwd ? body.cwd.trim() : DEFAULT_DIR)) return deny(res, 400, msg(langOf(req), 'err.cwdNotAbsolute'));
+  if (!isDirectory(cwd)) return deny(res, 400, msg(langOf(req), 'err.noFolder', { dir: cwd }));
+  const settings = modelSettingsOf(body, modelChoices);
+  if (!settings) return deny(res, 400, 'bad model or effort');
+  const session = createNewSession(cwd, settings);
+  startProcess(session);
+  notifyDashboard();
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  return res.end(JSON.stringify({ id: session.id }));
+}
+
+// 会話を、Claude の返答（記録の uuid）までで分岐する。claude は最初の発言で起動する（送る前に記録は写らない）。
+async function handleFork(req, res, url) {
+  if (!checkBrowserPost(req, res)) return;
+  const source = findSession(url, res);
+  if (!source) return;
+  let body;
+  try {
+    body = await readJsonBody(req, 64 * 1024);
+  } catch (e) {
+    return deny(res, 400, 'bad body');
+  }
+  const at = typeof body.at === 'string' ? body.at : '';
+  const file = store.isValidSessionId(at) && source.meta.hasConversation ? store.findTranscript(source.id, source.cwd) : null;
+  const record = file ? store.findAssistantRecord(file, at) : null;
+  if (!record) return deny(res, 400, 'bad fork point');
+  const { model, effort, seenDefaults, contextWindow } = source.meta;
+  const session = createNewSession(source.cwd, {
+    title: source.meta.title ? msg(langOf(req), 'title.forked', { title: source.meta.title }) : '',
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+    ...(seenDefaults ? { seenDefaults } : {}),
+    ...(contextWindow ? { contextWindow } : {}),
+    forkFrom: { id: source.id, at },
+  });
+  store.copyUiEventsUntil(source.id, session.id, record.timestamp || '');
+  // 写した記録から組み立て直す
+  session.history = null;
+  notifyDashboard();
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  return res.end(JSON.stringify({ id: session.id }));
+}
+
+// 会話のモデルと effort を選び直す。動いている claude には effort を変える手段がないため、
+// ここでは保存だけして、次の発言で起こし直す（モデルだけ先に変える set_model は使わず、どちらも同じ流れにする）。
+// 起こし直すと応答・許可の問い合わせ・バックグラウンドの作業が止まるため、そのどれかがある間は断る。
+async function handleModelSettings(req, res, url) {
+  if (!checkBrowserPost(req, res)) return;
+  const session = findSession(url, res);
+  if (!session) return;
+  let body;
+  try {
+    body = await readJsonBody(req, 64 * 1024);
+  } catch (e) {
+    return deny(res, 400, 'bad body');
+  }
+  const settings = modelSettingsOf(body, choicesFor(session));
+  if (!settings) return deny(res, 400, 'bad model or effort');
+  if (session.turnActive || session.pendingPermissions.size > 0 || session.backgroundTasks.length > 0) {
+    return deny(res, 409, msg(langOf(req), 'err.modelBusy'));
+  }
+  // 一覧の並び（最終更新）は動かさない。
+  delete session.meta.model;
+  delete session.meta.effort;
+  Object.assign(session.meta, settings);
+  store.saveMeta(session.meta);
+  const next = { model: settings.model || '', effort: settings.effort || '' };
+  session.switchPending = next.model !== session.launchedWith.model || next.effort !== session.launchedWith.effort;
+  const data = `data: ${JSON.stringify({ type: 'webui_model_settings', ...next })}\n\n`;
+  for (const client of session.clients) client.write(data);
+  res.writeHead(204);
+  return res.end();
+}
+
+// 開けるのは登録済みの会話の作業フォルダと、その中のファイル（選んだ状態で開く）だけ。
+// ファイルは作業フォルダからの相対パスで受け、外を指すものは断る。
+async function handleOpenFolder(req, res, url) {
+  if (!checkBrowserPost(req, res)) return;
+  if (!OPEN_FOLDER) return deny(res, 403, 'open folder disabled');
+  const session = findSession(url, res);
+  if (!session) return;
+  let body;
+  try {
+    body = await readJsonBody(req, 64 * 1024);
+  } catch (e) {
+    return deny(res, 400, 'bad body');
+  }
+  if (!isDirectory(session.cwd)) return deny(res, 400, msg(langOf(req), 'err.noFolder', { dir: session.cwd }));
+  let file = null;
+  if (typeof body.path === 'string') {
+    file = fileInside(session.cwd, body.path);
+    if (!file) return deny(res, 404, 'not found');
+  }
+  try {
+    await openFolder(session.cwd, file);
+  } catch (e) {
+    return deny(res, 500, e.message);
+  }
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  return res.end('{}');
+}
+
+// 待機中の claude をダッシュボードから止めてメモリを空ける。会話は残り、次の発言で --resume する。
+// 応答中・許可待ち・バックグラウンド作業中は、止めると作業ごと終わるためゴミ箱と同じく断る。
+async function handleStop(req, res, url) {
+  if (!checkBrowserPost(req, res)) return;
+  let body;
+  try {
+    body = await readJsonBody(req, 64 * 1024);
+  } catch (e) {
+    return deny(res, 400, 'bad body');
+  }
+  const session = sessions.get(typeof body.id === 'string' ? body.id : '');
+  if (!session) return deny(res, 404, 'no such session');
+  if (['responding', 'permission', 'question'].includes(statusOf(session))) return deny(res, 409, msg(langOf(req), 'err.busyCannotStop'));
+  if (session.backgroundTasks.length > 0) return deny(res, 409, msg(langOf(req), 'err.backgroundCannotStop'));
+  await stopProcess(session, 'manual');
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  return res.end('{}');
+}
+
+// ゴミ箱。移す・戻すは meta の trashedAt だけを変え、一覧の並び（最終更新）は動かさない。
+// 応答中・許可待ちの会話は作業の途中で止まらないよう移させない。移すときは待機中の claude を止める。
+// 完全に削除するのはゴミ箱にある会話だけで、消すのはこの画面の記録だけ（Claude Code の会話記録は残す）。
+const TRASH_ACTIONS = { '/api/sessions/trash': 'trash', '/api/sessions/restore': 'restore', '/api/sessions/delete': 'delete' };
+async function handleTrashAction(req, res, url) {
+  if (!checkBrowserPost(req, res)) return;
+  let body;
+  try {
+    body = await readJsonBody(req, 64 * 1024);
+  } catch (e) {
+    return deny(res, 400, 'bad body');
+  }
+  const session = sessions.get(typeof body.id === 'string' ? body.id : '');
+  if (!session) return deny(res, 404, 'no such session');
+  const action = TRASH_ACTIONS[url.pathname];
+  if (action === 'trash') {
+    if (['responding', 'permission', 'question'].includes(statusOf(session))) return deny(res, 409, msg(langOf(req), 'err.busyCannotTrash'));
+    // 返事が終わってもバックグラウンドの作業は動いていることがあり、claude を止めると作業ごと終わる。
+    if (session.backgroundTasks.length > 0) return deny(res, 409, msg(langOf(req), 'err.backgroundCannotTrash'));
+    session.meta.trashedAt = new Date().toISOString();
+    store.saveMeta(session.meta);
+    await stopProcess(session, 'trash');
+  } else if (action === 'restore') {
+    delete session.meta.trashedAt;
+    store.saveMeta(session.meta);
+  } else {
+    if (!session.meta.trashedAt) return deny(res, 409, 'not in trash');
+    // 止まるのを待つ前に一覧から外す。同じ claude の終わりを待っている発言（/send）が先に動き出しても、
+    // 会話がないと分かって起こし直さない（後で外すと、起こし直した claude が消した記録をまた書く）。
+    sessions.delete(session.id);
+    await stopProcess(session, 'trash');
+    for (const client of session.clients) client.end();
+    store.deleteSessionRecords(session.id);
+  }
+  notifyDashboard();
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  return res.end('{}');
+}
+
+// ターミナルで始めた会話を ID で一覧に加える。元の作業フォルダで再開しないと、Claude が別の場所の
+// ファイルを操作してしまうため、フォルダを割り出し、決まらなければ利用者に選んでもらう。
+async function handleAddSession(req, res, url) {
+  if (!checkBrowserPost(req, res)) return;
+  let body;
+  try {
+    body = await readJsonBody(req, 64 * 1024);
+  } catch (e) {
+    return deny(res, 400, 'bad body');
+  }
+  const id = typeof body.id === 'string' ? body.id.trim().toLowerCase() : '';
+  if (!store.isValidSessionId(id)) return deny(res, 400, msg(langOf(req), 'err.badSessionId'));
+  const json = (obj) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(obj));
+  };
+  if (sessions.has(id)) return json({ id });
+
+  const detected = store.detectFolderCandidates(id);
+  if (!detected.found) return deny(res, 404, msg(langOf(req), 'err.sessionNotFound'));
+  let cwd = typeof body.cwd === 'string' && body.cwd.trim() !== '' ? body.cwd.trim() : null;
+  if (cwd === null) {
+    if (detected.candidates.length !== 1) return json({ needsFolder: true, candidates: detected.candidates });
+    cwd = detected.candidates[0];
+  }
+  if (!path.isAbsolute(cwd)) return deny(res, 400, msg(langOf(req), 'err.cwdNotAbsolute'));
+  if (!isDirectory(cwd)) return deny(res, 400, msg(langOf(req), 'err.noFolder', { dir: cwd }));
+
+  const now = new Date().toISOString();
+  const meta = { id, cwd: path.resolve(cwd), title: detected.title, origin: 'added', hasConversation: true, createdAt: now, updatedAt: now };
+  store.saveMeta(meta);
+  registerSession(meta, null);
+  notifyDashboard();
+  return json({ id });
+}
+
+// EventSource はヘッダを付けられないため /events だけクエリで合言葉を受け取る。
+async function handleEvents(req, res, url) {
+  if (!tokenMatches(url.searchParams.get('t'))) return deny(res, 403, 'bad token');
+  const session = findSession(url, res);
+  if (!session) return;
+  session.lang = langOf(req);
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-store',
+    Connection: 'keep-alive',
+  });
+  res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN, contextWindow: session.meta.contextWindow || null, openFolder: OPEN_FOLDER, commands: session.commands || [], ...choicesFor(session), model: session.meta.model || '', effort: session.meta.effort || '', seenDefaults: session.meta.seenDefaults || null, canFork: Boolean(session.meta.hasConversation) })}\n\n`);
+  for (const event of ensureHistory(session)) res.write(`data: ${JSON.stringify(event)}\n\n`);
+  // ターミナルの会話などはターンの終わり（result）が記録に残らず、再送だけでは応答中のまま見えるため、今の状態を送る。
+  res.write(`data: ${JSON.stringify({ type: 'webui_state', responding: session.turnActive, running: isRunning(session), tasks: session.backgroundTasks })}\n\n`);
+  if (rateLimits) res.write(limitsMessage());
+  sendBranch(session, () => [res]);
+  session.clients.add(res);
+  session.lastActivity = Date.now();
+  req.on('close', () => {
+    session.clients.delete(res);
+    session.lastActivity = Date.now();
+  });
+  return;
+}
+
+// 差分の読み取り。カスタムヘッダの合言葉が要るため、他サイトのページからは（CORS の事前確認で）呼べない。
+const DIFF_PATHS = ['/api/diff', '/api/diff/summary', '/api/diff/commits', '/api/diff/commit'];
+async function handleDiff(req, res, url) {
+  if (!tokenMatches(req.headers['x-webui-token'])) return deny(res, 403, 'bad token');
+  const session = findSession(url, res);
+  if (!session) return;
+  const base = url.searchParams.get('base') || '';
+  try {
+    const untracked = url.searchParams.get('untracked') === '1';
+    let body;
+    if (url.pathname === '/api/diff/summary') body = await gitDiff.summary(session.cwd, base);
+    else if (url.pathname === '/api/diff/commits') body = await gitDiff.commits(session.cwd, base);
+    else if (url.pathname === '/api/diff/commit') body = await gitDiff.commitDiff(session.cwd, url.searchParams.get('id') || '', untracked);
+    else body = await gitDiff.diff(session.cwd, base, untracked);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify(body));
+  } catch (e) {
+    return deny(res, e.code === 'BAD_BASE' ? 400 : e.code === 'TOO_LARGE' ? 413 : 500, e.msgKey ? msg(langOf(req), e.msgKey, e.msgVars) : e.message);
+  }
+}
+
+async function handleSend(req, res, url) {
+  if (!checkBrowserPost(req, res)) return;
+  const session = findSession(url, res);
+  if (!session) return;
+  session.lang = langOf(req);
+
+  let body;
+  let files;
+  try {
+    // 添付は base64 で届く。画面側で合計 30MB までに抑えている。
+    body = await readJsonBody(req, 48 * 1024 * 1024);
+    files = attachments.parse(body.attachments);
+  } catch (e) {
+    return deny(res, 400, 'bad body');
+  }
+  const text = typeof body.text === 'string' ? body.text : '';
+  if (text.trim() === '' && files.length === 0) return deny(res, 400, 'empty');
+  // /clear（別名 /reset・/new）は claude 側の会話 ID を変える。この画面は ID が変わらない前提で記録を読むため、
+  // 送ると以後のやり取りが読み直しで消え、再開すると /clear 前の会話に戻る。新しい会話を作ってもらう。
+  if (CLEAR_COMMAND.test(text)) return deny(res, 400, msg(langOf(req), 'err.clearNotSupported'));
+  const unavailable = UNAVAILABLE_COMMAND.exec(text);
+  if (unavailable) return deny(res, 400, msg(langOf(req), 'err.commandNotAvailable', { command: `/${unavailable[1]}` }));
+  // 止めている最中（ゴミ箱に移した・使われていない）の claude は入力を閉じていて書けないため、終わるのを待って起こし直す。
+  if (isRunning(session) && session.stopping) await new Promise((resolve) => session.proc.once('exit', resolve));
+  if (!sessions.has(session.id)) return deny(res, 404, 'no such session');
+  let saved;
+  try {
+    saved = attachments.save(session.cwd, files);
+  } catch (e) {
+    return deny(res, 500, `could not save attachments: ${e.message}`);
+  }
+
+  // 止めた会話・異常終了した会話・保存から読み込んだ会話は、発言したときに起こす。
+  // 切り替えは起こし直しで行うため、応答・許可の問い合わせ・バックグラウンドの作業がある間は止めない。
+  // 切り替えを受け付けた時点では待機中でも、発言が届くまでに状態が変わっていることがあるため、ここでも見る。
+  // その間の発言は今の claude に渡し、切り替えは次の発言に持ち越す。
+  const busy = session.turnActive || session.pendingPermissions.size > 0 || session.backgroundTasks.length > 0;
+  if (session.switchPending && !busy) {
+    session.switchPending = false;
+    if (isRunning(session)) await stopProcess(session, 'settings');
+    if (!sessions.has(session.id)) return deny(res, 404, 'no such session');
+    const model = session.meta.model || '';
+    const choice = choicesFor(session).models.find((m) => m.value === model);
+    broadcast(session, { type: 'webui_model_switched', model, name: choice ? choice.name : model, effort: session.meta.effort || '' });
+  }
+  if (!isRunning(session)) startProcess(session);
+  if (!session.meta.title) {
+    touchMeta(session, { title: (text.trim().split('\n')[0] || saved[0].name).slice(0, 80) });
+    notifyDashboard();
+  }
+  const content = attachments.buildContent(text, saved, claudeLang(session));
+  const message = { type: 'user', message: { role: 'user', content } };
+  // claude の stdout には自分の発言が出てこないため、画面表示用に自分で流す。
+  // 時刻は発言一覧に出す。会話記録から読み直したときと揃えるため、送った時刻を付ける。
+  broadcast(session, { type: 'webui_user', text, attachments: saved.map((a) => ({ path: a.path, name: a.name, kind: a.kind })), ts: new Date().toISOString() });
+  session.proc.stdin.write(JSON.stringify(message) + '\n');
+  res.writeHead(204);
+  return res.end();
+}
+
+async function handlePermission(req, res, url) {
+  if (!checkBrowserPost(req, res)) return;
+  const session = findSession(url, res);
+  if (!session) return;
+  session.lang = langOf(req);
+
+  let body;
+  try {
+    body = await readJsonBody(req, 64 * 1024);
+  } catch (e) {
+    return deny(res, 400, 'bad body');
+  }
+  const pending = session.pendingPermissions.get(body.id);
+  if (!pending) return deny(res, 404, 'no such permission request');
+  if (pending.toolName === 'AskUserQuestion') {
+    // 質問への答えは、質問の入力に answers（質問の文 → 答え）を足して返すと Claude に届く（実機で確認済み）。
+    if (body.allow !== true) {
+      answerPermission(session, body.id, { behavior: 'deny', message: msg(claudeLang(session), 'claude.userSkippedQuestions') });
+    } else {
+      const answers = questionAnswers(pending.input, body.answers);
+      if (!answers) return deny(res, 400, 'bad answers');
+      answerPermission(session, body.id, { behavior: 'allow', updatedInput: { ...pending.input, answers } }, 'allow', { answers });
+    }
+    res.writeHead(204);
+    return res.end();
+  }
+  // 計画の差し戻しは、直してほしい点を拒否の理由として渡す（ターミナルで「こう直して」と添えて戻すのと同じ）。
+  const feedback = pending.toolName === 'ExitPlanMode' && typeof body.feedback === 'string' ? body.feedback.trim().slice(0, 20000) : '';
+  if (body.allow !== true && feedback) {
+    answerPermission(session, body.id, { behavior: 'deny', message: msg(claudeLang(session), 'claude.planRevise', { feedback }) }, 'deny', { feedback });
+    res.writeHead(204);
+    return res.end();
+  }
+  const decision = body.allow === true
+    ? { behavior: 'allow', updatedInput: pending.input }
+    : { behavior: 'deny', message: msg(claudeLang(session), 'claude.userDenied') };
+  answerPermission(session, body.id, decision);
+  res.writeHead(204);
+  return res.end();
+}
+
+async function handleInterrupt(req, res, url) {
+  if (!checkBrowserPost(req, res)) return;
+  const session = findSession(url, res);
+  if (!session) return;
+  session.lang = langOf(req);
+  if (!isRunning(session)) return deny(res, 409, 'claude is not running');
+  if (!session.turnActive) return deny(res, 409, 'not responding');
+
+  // SIGINT だと claude ごと終了するため、Agent SDK と同じ stream-json の中断要求を送る（実機で確認済み）。
+  broadcast(session, { type: 'webui_interrupt_requested' });
+  session.proc.stdin.write(JSON.stringify({
+    type: 'control_request',
+    request_id: `interrupt-${crypto.randomUUID()}`,
+    request: { subtype: 'interrupt' },
+  }) + '\n');
+  // 中断で claude 側の問い合わせは無効になるが、permission-mcp.js の待ちは残るため、こちらで閉じる。
+  cancelPendingPermissions(session, msg(claudeLang(session), 'claude.userInterrupted'));
+  res.writeHead(204);
+  return res.end();
+}
+
+// 作業フォルダ内のファイル配信（報告 HTML の埋め込み用）。報告内の相対パス（画像・CSS）が解決できるよう、
+// クエリではなくパスで /files/<FILE_TOKEN>/<会話ID>/<作業フォルダからの相対パス> と受ける。
+async function handleFile(req, res, url) {
+  const [, , fileToken, sessionId, ...rest] = url.pathname.split('/');
+  if (!tokenMatches(fileToken, FILE_TOKEN)) return deny(res, 403, 'bad token');
+  const session = sessions.get(sessionId || '');
+  if (!session) return deny(res, 404, 'no such session');
+  let relative;
+  try {
+    relative = rest.map(decodeURIComponent).join('/');
+  } catch (e) {
+    return deny(res, 400, 'bad path');
+  }
+  const real = fileInside(session.cwd, relative);
+  if (!real) return deny(res, 404, 'not found');
+  return sendFile(res, real, {
+    'Content-Type': contentTypeOf(real),
+    // 新しいタブで直接開いた場合も、このアプリと別のオリジン扱いにして API や画面に触れさせない。
+    // 報告が CDN のライブラリや外部画像を読めるよう、外部読み込みは止めない（利用者の判断）。
+    'Content-Security-Policy': 'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox',
+    'X-Content-Type-Options': 'nosniff',
+    // 外部読み込み時に URL（ファイル用の合言葉を含む）を送らない。
+    'Referrer-Policy': 'no-referrer',
+    'Cache-Control': 'no-store',
+  });
+}
+
 async function handleRequest(req, res) {
   // DNS リバインディング対策。攻撃者ドメインを 127.0.0.1 に向けられても Host が一致しない。
   if (!hostAllowed(req.headers.host)) return deny(res, 403, 'bad host');
@@ -710,18 +1142,7 @@ async function handleRequest(req, res) {
 
   const url = new URL(req.url, `http://${req.headers.host}`);
 
-  if (req.method === 'GET' && STATIC_FILES[url.pathname]) {
-    const [file, type] = STATIC_FILES[url.pathname];
-    return sendFile(res, path.join(PUBLIC_DIR, file), {
-      'Content-Type': type,
-      // claude の出力に HTML が混ざっても実行されないよう、外部読み込みとインラインスクリプトを禁止する。
-      // blob: は送る前の添付のサムネイル用。blob の URL はこの画面のスクリプトしか作れない。
-      'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-      'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'no-referrer',
-      'Cache-Control': 'no-store',
-    });
-  }
+  if (req.method === 'GET' && STATIC_FILES[url.pathname]) return serveStatic(req, res, url);
 
   if (req.method === 'GET' && url.pathname === '/favicon.ico') {
     res.writeHead(204);
@@ -734,423 +1155,20 @@ async function handleRequest(req, res) {
     return res.end();
   }
 
-  if (req.method === 'GET' && url.pathname === '/dashboard-events') {
-    if (!tokenMatches(url.searchParams.get('t'))) return deny(res, 403, 'bad token');
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-store',
-      Connection: 'keep-alive',
-    });
-    res.write(`data: ${JSON.stringify({ type: 'config', defaultDir: DEFAULT_DIR, openFolder: OPEN_FOLDER })}\n\n`);
-    res.write(modelsMessage(modelChoices));
-    // 見直して変わったものは、ほかに開いているダッシュボードにも送る。
-    if (refreshFromDisk()) notifyDashboard();
-    res.write(`data: ${JSON.stringify({ type: 'sessions', sessions: listSessions() })}\n\n`);
-    if (rateLimits) res.write(limitsMessage());
-    dashboardClients.add(res);
-    req.on('close', () => dashboardClients.delete(res));
-    return;
-  }
-
-  if (req.method === 'POST' && url.pathname === '/api/sessions') {
-    if (!checkBrowserPost(req, res)) return;
-    let body;
-    try {
-      body = await readJsonBody(req, 64 * 1024);
-    } catch (e) {
-      return deny(res, 400, 'bad body');
-    }
-    const cwd = typeof body.cwd === 'string' && body.cwd.trim() !== '' ? path.resolve(body.cwd.trim()) : DEFAULT_DIR;
-    if (!path.isAbsolute(body.cwd ? body.cwd.trim() : DEFAULT_DIR)) return deny(res, 400, msg(langOf(req), 'err.cwdNotAbsolute'));
-    if (!isDirectory(cwd)) return deny(res, 400, msg(langOf(req), 'err.noFolder', { dir: cwd }));
-    const settings = modelSettingsOf(body, modelChoices);
-    if (!settings) return deny(res, 400, 'bad model or effort');
-    const session = createNewSession(cwd, settings);
-    startProcess(session);
-    notifyDashboard();
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ id: session.id }));
-  }
-
-  // 会話を、Claude の返答（記録の uuid）までで分岐する。claude は最初の発言で起動する（送る前に記録は写らない）。
-  if (req.method === 'POST' && url.pathname === '/api/sessions/fork') {
-    if (!checkBrowserPost(req, res)) return;
-    const source = findSession(url, res);
-    if (!source) return;
-    let body;
-    try {
-      body = await readJsonBody(req, 64 * 1024);
-    } catch (e) {
-      return deny(res, 400, 'bad body');
-    }
-    const at = typeof body.at === 'string' ? body.at : '';
-    const file = store.isValidSessionId(at) && source.meta.hasConversation ? store.findTranscript(source.id, source.cwd) : null;
-    const record = file ? store.findAssistantRecord(file, at) : null;
-    if (!record) return deny(res, 400, 'bad fork point');
-    const { model, effort, seenDefaults, contextWindow } = source.meta;
-    const session = createNewSession(source.cwd, {
-      title: source.meta.title ? msg(langOf(req), 'title.forked', { title: source.meta.title }) : '',
-      ...(model ? { model } : {}),
-      ...(effort ? { effort } : {}),
-      ...(seenDefaults ? { seenDefaults } : {}),
-      ...(contextWindow ? { contextWindow } : {}),
-      forkFrom: { id: source.id, at },
-    });
-    store.copyUiEventsUntil(source.id, session.id, record.timestamp || '');
-    // 写した記録から組み立て直す
-    session.history = null;
-    notifyDashboard();
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ id: session.id }));
-  }
-
-  // 開けるのは登録済みの会話の作業フォルダと、その中のファイル（選んだ状態で開く）だけ。
-  // ファイルは作業フォルダからの相対パスで受け、外を指すものは断る。
-  // 会話のモデルと effort を選び直す。動いている claude には effort を変える手段がないため、
-  // ここでは保存だけして、次の発言で起こし直す（モデルだけ先に変える set_model は使わず、どちらも同じ流れにする）。
-  // 起こし直すと応答・許可の問い合わせ・バックグラウンドの作業が止まるため、そのどれかがある間は断る。
-  if (req.method === 'POST' && url.pathname === '/api/model-settings') {
-    if (!checkBrowserPost(req, res)) return;
-    const session = findSession(url, res);
-    if (!session) return;
-    let body;
-    try {
-      body = await readJsonBody(req, 64 * 1024);
-    } catch (e) {
-      return deny(res, 400, 'bad body');
-    }
-    const settings = modelSettingsOf(body, choicesFor(session));
-    if (!settings) return deny(res, 400, 'bad model or effort');
-    if (session.turnActive || session.pendingPermissions.size > 0 || session.backgroundTasks.length > 0) {
-      return deny(res, 409, msg(langOf(req), 'err.modelBusy'));
-    }
-    // 一覧の並び（最終更新）は動かさない。
-    delete session.meta.model;
-    delete session.meta.effort;
-    Object.assign(session.meta, settings);
-    store.saveMeta(session.meta);
-    const next = { model: settings.model || '', effort: settings.effort || '' };
-    session.switchPending = next.model !== session.launchedWith.model || next.effort !== session.launchedWith.effort;
-    const data = `data: ${JSON.stringify({ type: 'webui_model_settings', ...next })}\n\n`;
-    for (const client of session.clients) client.write(data);
-    res.writeHead(204);
-    return res.end();
-  }
-
-  if (req.method === 'POST' && url.pathname === '/api/open-folder') {
-    if (!checkBrowserPost(req, res)) return;
-    if (!OPEN_FOLDER) return deny(res, 403, 'open folder disabled');
-    const session = findSession(url, res);
-    if (!session) return;
-    let body;
-    try {
-      body = await readJsonBody(req, 64 * 1024);
-    } catch (e) {
-      return deny(res, 400, 'bad body');
-    }
-    if (!isDirectory(session.cwd)) return deny(res, 400, msg(langOf(req), 'err.noFolder', { dir: session.cwd }));
-    let file = null;
-    if (typeof body.path === 'string') {
-      file = fileInside(session.cwd, body.path);
-      if (!file) return deny(res, 404, 'not found');
-    }
-    try {
-      await openFolder(session.cwd, file);
-    } catch (e) {
-      return deny(res, 500, e.message);
-    }
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end('{}');
-  }
-
-  // 待機中の claude をダッシュボードから止めてメモリを空ける。会話は残り、次の発言で --resume する。
-  // 応答中・許可待ち・バックグラウンド作業中は、止めると作業ごと終わるためゴミ箱と同じく断る。
-  if (req.method === 'POST' && url.pathname === '/api/sessions/stop') {
-    if (!checkBrowserPost(req, res)) return;
-    let body;
-    try {
-      body = await readJsonBody(req, 64 * 1024);
-    } catch (e) {
-      return deny(res, 400, 'bad body');
-    }
-    const session = sessions.get(typeof body.id === 'string' ? body.id : '');
-    if (!session) return deny(res, 404, 'no such session');
-    if (['responding', 'permission', 'question'].includes(statusOf(session))) return deny(res, 409, msg(langOf(req), 'err.busyCannotStop'));
-    if (session.backgroundTasks.length > 0) return deny(res, 409, msg(langOf(req), 'err.backgroundCannotStop'));
-    await stopProcess(session, 'manual');
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end('{}');
-  }
-
-  // ゴミ箱。移す・戻すは meta の trashedAt だけを変え、一覧の並び（最終更新）は動かさない。
-  // 応答中・許可待ちの会話は作業の途中で止まらないよう移させない。移すときは待機中の claude を止める。
-  // 完全に削除するのはゴミ箱にある会話だけで、消すのはこの画面の記録だけ（Claude Code の会話記録は残す）。
-  const TRASH_ACTIONS = { '/api/sessions/trash': 'trash', '/api/sessions/restore': 'restore', '/api/sessions/delete': 'delete' };
-  if (req.method === 'POST' && TRASH_ACTIONS[url.pathname]) {
-    if (!checkBrowserPost(req, res)) return;
-    let body;
-    try {
-      body = await readJsonBody(req, 64 * 1024);
-    } catch (e) {
-      return deny(res, 400, 'bad body');
-    }
-    const session = sessions.get(typeof body.id === 'string' ? body.id : '');
-    if (!session) return deny(res, 404, 'no such session');
-    const action = TRASH_ACTIONS[url.pathname];
-    if (action === 'trash') {
-      if (['responding', 'permission', 'question'].includes(statusOf(session))) return deny(res, 409, msg(langOf(req), 'err.busyCannotTrash'));
-      // 返事が終わってもバックグラウンドの作業は動いていることがあり、claude を止めると作業ごと終わる。
-      if (session.backgroundTasks.length > 0) return deny(res, 409, msg(langOf(req), 'err.backgroundCannotTrash'));
-      session.meta.trashedAt = new Date().toISOString();
-      store.saveMeta(session.meta);
-      await stopProcess(session, 'trash');
-    } else if (action === 'restore') {
-      delete session.meta.trashedAt;
-      store.saveMeta(session.meta);
-    } else {
-      if (!session.meta.trashedAt) return deny(res, 409, 'not in trash');
-      // 止まるのを待つ前に一覧から外す。同じ claude の終わりを待っている発言（/send）が先に動き出しても、
-      // 会話がないと分かって起こし直さない（後で外すと、起こし直した claude が消した記録をまた書く）。
-      sessions.delete(session.id);
-      await stopProcess(session, 'trash');
-      for (const client of session.clients) client.end();
-      store.deleteSessionRecords(session.id);
-    }
-    notifyDashboard();
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end('{}');
-  }
-
-  // ターミナルで始めた会話を ID で一覧に加える。元の作業フォルダで再開しないと、Claude が別の場所の
-  // ファイルを操作してしまうため、フォルダを割り出し、決まらなければ利用者に選んでもらう。
-  if (req.method === 'POST' && url.pathname === '/api/sessions/add') {
-    if (!checkBrowserPost(req, res)) return;
-    let body;
-    try {
-      body = await readJsonBody(req, 64 * 1024);
-    } catch (e) {
-      return deny(res, 400, 'bad body');
-    }
-    const id = typeof body.id === 'string' ? body.id.trim().toLowerCase() : '';
-    if (!store.isValidSessionId(id)) return deny(res, 400, msg(langOf(req), 'err.badSessionId'));
-    const json = (obj) => {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(obj));
-    };
-    if (sessions.has(id)) return json({ id });
-
-    const detected = store.detectFolderCandidates(id);
-    if (!detected.found) return deny(res, 404, msg(langOf(req), 'err.sessionNotFound'));
-    let cwd = typeof body.cwd === 'string' && body.cwd.trim() !== '' ? body.cwd.trim() : null;
-    if (cwd === null) {
-      if (detected.candidates.length !== 1) return json({ needsFolder: true, candidates: detected.candidates });
-      cwd = detected.candidates[0];
-    }
-    if (!path.isAbsolute(cwd)) return deny(res, 400, msg(langOf(req), 'err.cwdNotAbsolute'));
-    if (!isDirectory(cwd)) return deny(res, 400, msg(langOf(req), 'err.noFolder', { dir: cwd }));
-
-    const now = new Date().toISOString();
-    const meta = { id, cwd: path.resolve(cwd), title: detected.title, origin: 'added', hasConversation: true, createdAt: now, updatedAt: now };
-    store.saveMeta(meta);
-    registerSession(meta, null);
-    notifyDashboard();
-    return json({ id });
-  }
-
-  // EventSource はヘッダを付けられないため /events だけクエリで合言葉を受け取る。
-  if (req.method === 'GET' && url.pathname === '/events') {
-    if (!tokenMatches(url.searchParams.get('t'))) return deny(res, 403, 'bad token');
-    const session = findSession(url, res);
-    if (!session) return;
-    session.lang = langOf(req);
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-store',
-      Connection: 'keep-alive',
-    });
-    res.write(`data: ${JSON.stringify({ type: 'webui_hello', id: session.id, cwd: session.cwd, title: session.meta.title, running: isRunning(session), fileToken: FILE_TOKEN, contextWindow: session.meta.contextWindow || null, openFolder: OPEN_FOLDER, commands: session.commands || [], ...choicesFor(session), model: session.meta.model || '', effort: session.meta.effort || '', seenDefaults: session.meta.seenDefaults || null, canFork: Boolean(session.meta.hasConversation) })}\n\n`);
-    for (const event of ensureHistory(session)) res.write(`data: ${JSON.stringify(event)}\n\n`);
-    // ターミナルの会話などはターンの終わり（result）が記録に残らず、再送だけでは応答中のまま見えるため、今の状態を送る。
-    res.write(`data: ${JSON.stringify({ type: 'webui_state', responding: session.turnActive, running: isRunning(session), tasks: session.backgroundTasks })}\n\n`);
-    if (rateLimits) res.write(limitsMessage());
-    sendBranch(session, () => [res]);
-    session.clients.add(res);
-    session.lastActivity = Date.now();
-    req.on('close', () => {
-      session.clients.delete(res);
-      session.lastActivity = Date.now();
-    });
-    return;
-  }
-
-  // 差分の読み取り。カスタムヘッダの合言葉が要るため、他サイトのページからは（CORS の事前確認で）呼べない。
-  if (req.method === 'GET' && ['/api/diff', '/api/diff/summary', '/api/diff/commits', '/api/diff/commit'].includes(url.pathname)) {
-    if (!tokenMatches(req.headers['x-webui-token'])) return deny(res, 403, 'bad token');
-    const session = findSession(url, res);
-    if (!session) return;
-    const base = url.searchParams.get('base') || '';
-    try {
-      const untracked = url.searchParams.get('untracked') === '1';
-      let body;
-      if (url.pathname === '/api/diff/summary') body = await gitDiff.summary(session.cwd, base);
-      else if (url.pathname === '/api/diff/commits') body = await gitDiff.commits(session.cwd, base);
-      else if (url.pathname === '/api/diff/commit') body = await gitDiff.commitDiff(session.cwd, url.searchParams.get('id') || '', untracked);
-      else body = await gitDiff.diff(session.cwd, base, untracked);
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      return res.end(JSON.stringify(body));
-    } catch (e) {
-      return deny(res, e.code === 'BAD_BASE' ? 400 : e.code === 'TOO_LARGE' ? 413 : 500, e.msgKey ? msg(langOf(req), e.msgKey, e.msgVars) : e.message);
-    }
-  }
-
-  if (req.method === 'POST' && url.pathname === '/send') {
-    if (!checkBrowserPost(req, res)) return;
-    const session = findSession(url, res);
-    if (!session) return;
-    session.lang = langOf(req);
-
-    let body;
-    let files;
-    try {
-      // 添付は base64 で届く。画面側で合計 30MB までに抑えている。
-      body = await readJsonBody(req, 48 * 1024 * 1024);
-      files = attachments.parse(body.attachments);
-    } catch (e) {
-      return deny(res, 400, 'bad body');
-    }
-    const text = typeof body.text === 'string' ? body.text : '';
-    if (text.trim() === '' && files.length === 0) return deny(res, 400, 'empty');
-    // /clear（別名 /reset・/new）は claude 側の会話 ID を変える。この画面は ID が変わらない前提で記録を読むため、
-    // 送ると以後のやり取りが読み直しで消え、再開すると /clear 前の会話に戻る。新しい会話を作ってもらう。
-    if (CLEAR_COMMAND.test(text)) return deny(res, 400, msg(langOf(req), 'err.clearNotSupported'));
-    const unavailable = UNAVAILABLE_COMMAND.exec(text);
-    if (unavailable) return deny(res, 400, msg(langOf(req), 'err.commandNotAvailable', { command: `/${unavailable[1]}` }));
-    // 止めている最中（ゴミ箱に移した・使われていない）の claude は入力を閉じていて書けないため、終わるのを待って起こし直す。
-    if (isRunning(session) && session.stopping) await new Promise((resolve) => session.proc.once('exit', resolve));
-    if (!sessions.has(session.id)) return deny(res, 404, 'no such session');
-    let saved;
-    try {
-      saved = attachments.save(session.cwd, files);
-    } catch (e) {
-      return deny(res, 500, `could not save attachments: ${e.message}`);
-    }
-
-    // 止めた会話・異常終了した会話・保存から読み込んだ会話は、発言したときに起こす。
-    // 切り替えは起こし直しで行うため、応答・許可の問い合わせ・バックグラウンドの作業がある間は止めない。
-    // 切り替えを受け付けた時点では待機中でも、発言が届くまでに状態が変わっていることがあるため、ここでも見る。
-    // その間の発言は今の claude に渡し、切り替えは次の発言に持ち越す。
-    const busy = session.turnActive || session.pendingPermissions.size > 0 || session.backgroundTasks.length > 0;
-    if (session.switchPending && !busy) {
-      session.switchPending = false;
-      if (isRunning(session)) await stopProcess(session, 'settings');
-      if (!sessions.has(session.id)) return deny(res, 404, 'no such session');
-      const model = session.meta.model || '';
-      const choice = choicesFor(session).models.find((m) => m.value === model);
-      broadcast(session, { type: 'webui_model_switched', model, name: choice ? choice.name : model, effort: session.meta.effort || '' });
-    }
-    if (!isRunning(session)) startProcess(session);
-    if (!session.meta.title) {
-      touchMeta(session, { title: (text.trim().split('\n')[0] || saved[0].name).slice(0, 80) });
-      notifyDashboard();
-    }
-    const content = attachments.buildContent(text, saved, claudeLang(session));
-    const message = { type: 'user', message: { role: 'user', content } };
-    // claude の stdout には自分の発言が出てこないため、画面表示用に自分で流す。
-    // 時刻は発言一覧に出す。会話記録から読み直したときと揃えるため、送った時刻を付ける。
-    broadcast(session, { type: 'webui_user', text, attachments: saved.map((a) => ({ path: a.path, name: a.name, kind: a.kind })), ts: new Date().toISOString() });
-    session.proc.stdin.write(JSON.stringify(message) + '\n');
-    res.writeHead(204);
-    return res.end();
-  }
-
-  if (req.method === 'POST' && url.pathname === '/permission') {
-    if (!checkBrowserPost(req, res)) return;
-    const session = findSession(url, res);
-    if (!session) return;
-    session.lang = langOf(req);
-
-    let body;
-    try {
-      body = await readJsonBody(req, 64 * 1024);
-    } catch (e) {
-      return deny(res, 400, 'bad body');
-    }
-    const pending = session.pendingPermissions.get(body.id);
-    if (!pending) return deny(res, 404, 'no such permission request');
-    if (pending.toolName === 'AskUserQuestion') {
-      // 質問への答えは、質問の入力に answers（質問の文 → 答え）を足して返すと Claude に届く（実機で確認済み）。
-      if (body.allow !== true) {
-        answerPermission(session, body.id, { behavior: 'deny', message: msg(claudeLang(session), 'claude.userSkippedQuestions') });
-      } else {
-        const answers = questionAnswers(pending.input, body.answers);
-        if (!answers) return deny(res, 400, 'bad answers');
-        answerPermission(session, body.id, { behavior: 'allow', updatedInput: { ...pending.input, answers } }, 'allow', { answers });
-      }
-      res.writeHead(204);
-      return res.end();
-    }
-    // 計画の差し戻しは、直してほしい点を拒否の理由として渡す（ターミナルで「こう直して」と添えて戻すのと同じ）。
-    const feedback = pending.toolName === 'ExitPlanMode' && typeof body.feedback === 'string' ? body.feedback.trim().slice(0, 20000) : '';
-    if (body.allow !== true && feedback) {
-      answerPermission(session, body.id, { behavior: 'deny', message: msg(claudeLang(session), 'claude.planRevise', { feedback }) }, 'deny', { feedback });
-      res.writeHead(204);
-      return res.end();
-    }
-    const decision = body.allow === true
-      ? { behavior: 'allow', updatedInput: pending.input }
-      : { behavior: 'deny', message: msg(claudeLang(session), 'claude.userDenied') };
-    answerPermission(session, body.id, decision);
-    res.writeHead(204);
-    return res.end();
-  }
-
-  if (req.method === 'POST' && url.pathname === '/interrupt') {
-    if (!checkBrowserPost(req, res)) return;
-    const session = findSession(url, res);
-    if (!session) return;
-    session.lang = langOf(req);
-    if (!isRunning(session)) return deny(res, 409, 'claude is not running');
-    if (!session.turnActive) return deny(res, 409, 'not responding');
-
-    // SIGINT だと claude ごと終了するため、Agent SDK と同じ stream-json の中断要求を送る（実機で確認済み）。
-    broadcast(session, { type: 'webui_interrupt_requested' });
-    session.proc.stdin.write(JSON.stringify({
-      type: 'control_request',
-      request_id: `interrupt-${crypto.randomUUID()}`,
-      request: { subtype: 'interrupt' },
-    }) + '\n');
-    // 中断で claude 側の問い合わせは無効になるが、permission-mcp.js の待ちは残るため、こちらで閉じる。
-    cancelPendingPermissions(session, msg(claudeLang(session), 'claude.userInterrupted'));
-    res.writeHead(204);
-    return res.end();
-  }
-
-  // 作業フォルダ内のファイル配信（報告 HTML の埋め込み用）。報告内の相対パス（画像・CSS）が解決できるよう、
-  // クエリではなくパスで /files/<FILE_TOKEN>/<会話ID>/<作業フォルダからの相対パス> と受ける。
-  if (req.method === 'GET' && url.pathname.startsWith('/files/')) {
-    const [, , fileToken, sessionId, ...rest] = url.pathname.split('/');
-    if (!tokenMatches(fileToken, FILE_TOKEN)) return deny(res, 403, 'bad token');
-    const session = sessions.get(sessionId || '');
-    if (!session) return deny(res, 404, 'no such session');
-    let relative;
-    try {
-      relative = rest.map(decodeURIComponent).join('/');
-    } catch (e) {
-      return deny(res, 400, 'bad path');
-    }
-    const real = fileInside(session.cwd, relative);
-    if (!real) return deny(res, 404, 'not found');
-    return sendFile(res, real, {
-      'Content-Type': contentTypeOf(real),
-      // 新しいタブで直接開いた場合も、このアプリと別のオリジン扱いにして API や画面に触れさせない。
-      // 報告が CDN のライブラリや外部画像を読めるよう、外部読み込みは止めない（利用者の判断）。
-      'Content-Security-Policy': 'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox',
-      'X-Content-Type-Options': 'nosniff',
-      // 外部読み込み時に URL（ファイル用の合言葉を含む）を送らない。
-      'Referrer-Policy': 'no-referrer',
-      'Cache-Control': 'no-store',
-    });
-  }
+  if (req.method === 'GET' && url.pathname === '/dashboard-events') return handleDashboardEvents(req, res, url);
+  if (req.method === 'POST' && url.pathname === '/api/sessions') return handleCreateSession(req, res, url);
+  if (req.method === 'POST' && url.pathname === '/api/sessions/fork') return handleFork(req, res, url);
+  if (req.method === 'POST' && url.pathname === '/api/model-settings') return handleModelSettings(req, res, url);
+  if (req.method === 'POST' && url.pathname === '/api/open-folder') return handleOpenFolder(req, res, url);
+  if (req.method === 'POST' && url.pathname === '/api/sessions/stop') return handleStop(req, res, url);
+  if (req.method === 'POST' && TRASH_ACTIONS[url.pathname]) return handleTrashAction(req, res, url);
+  if (req.method === 'POST' && url.pathname === '/api/sessions/add') return handleAddSession(req, res, url);
+  if (req.method === 'GET' && url.pathname === '/events') return handleEvents(req, res, url);
+  if (req.method === 'GET' && DIFF_PATHS.includes(url.pathname)) return handleDiff(req, res, url);
+  if (req.method === 'POST' && url.pathname === '/send') return handleSend(req, res, url);
+  if (req.method === 'POST' && url.pathname === '/permission') return handlePermission(req, res, url);
+  if (req.method === 'POST' && url.pathname === '/interrupt') return handleInterrupt(req, res, url);
+  if (req.method === 'GET' && url.pathname.startsWith('/files/')) return handleFile(req, res, url);
 
   deny(res, 404, 'not found');
 }
