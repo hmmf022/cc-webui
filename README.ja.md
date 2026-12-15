@@ -130,6 +130,14 @@ node server.js /path/to/project --lan --allow-host devbox   # 名前で開くと
 - auto モードの判定で自動的に止められた操作は、赤い行で表示する作りにしているが、実際に止められる場面を再現できておらず、表示は未確認
 - 動作確認は Linux（WSL2）と Chromium で行った
 
+## テスト
+
+```bash
+node --test
+```
+
+`tests/` のテストは、偽の `claude`（`tests/fake-bin/claude`）でサーバを起動し、画面から呼ぶ API を確かめます。本物の `claude` は起動しないため、使用量はかかりません。HOME・データフォルダ・会話記録の置き場所は一時フォルダに向けるため、手元の会話や動いている cc-webui には触れません。必要なのは Node.js と git だけです。
+
 ## ライセンス
 
 [MIT](LICENSE)

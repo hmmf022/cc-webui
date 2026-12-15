@@ -132,6 +132,14 @@ It is meant for a single user.
 - Actions blocked automatically by the auto mode classifier are designed to be shown as a red line, but such a block could not be reproduced, so this display is untested
 - Tested on Linux (WSL2) with Chromium
 
+## Tests
+
+```bash
+node --test
+```
+
+The tests in `tests/` start the server with a fake `claude` (`tests/fake-bin/claude`) and exercise the API the UI calls. The real `claude` is not started, so no usage is consumed. HOME, the data folder and the transcript folder point to a temporary folder, so your conversations and any running cc-webui are not touched. Only Node.js and git are needed.
+
 ## License
 
 [MIT](LICENSE)
