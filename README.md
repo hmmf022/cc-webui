@@ -49,17 +49,17 @@ node server.js /path/to/project
 The URL to open is printed on startup:
 
 ```
-既定の作業フォルダ: /path/to/project
-開く URL:          http://localhost:8787/?t=...
+Default working folder: /path/to/project
+Open this URL:          http://localhost:8787/?t=...
 ```
 
 Open that URL in your browser to get the dashboard. The token (`?t=`) is saved in the browser, so afterwards `http://localhost:8787/` alone is enough. When the server restarts the token changes and a prompt appears; paste the newly printed URL there.
 
-- **New conversation**: Enter a working folder (absolute path) and press 新しい会話. The conversation opens in a new tab
-- **Add a terminal conversation**: Enter the `session_id` of a `claude` session and press 追加
+- **New conversation**: Enter a working folder (absolute path) and press New conversation. The conversation opens in a new tab
+- **Add a terminal conversation**: Enter the `session_id` of a `claude` session and press Add
 - **Send**: Ctrl+Enter (also while responding)
 - **Attach**: Ctrl+V in the input box, drop onto the page, or 📎 (up to 20 files, 30 MB in total)
-- **Stop**: Esc or 停止
+- **Stop**: Esc or Stop
 
 If the working folder is omitted, the folder where you ran `node server.js` becomes the default.
 
