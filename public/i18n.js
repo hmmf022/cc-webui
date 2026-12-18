@@ -112,6 +112,7 @@
       'report.revealTitle': 'このファイルを選んだ状態でファイルマネージャを開く',
       'report.close': '閉じる',
       'report.clickToShow': 'クリックで報告を表示',
+      'report.clickToReveal': 'クリックでファイルマネージャを開く',
 
       'dash.subtitle': '会話の一覧',
       'dash.newHeading': '新しい会話',
@@ -348,6 +349,7 @@
       'report.revealTitle': 'Open the file manager with this file selected',
       'report.close': 'Close',
       'report.clickToShow': 'Click to show the report',
+      'report.clickToReveal': 'Click to open in the file manager',
 
       'dash.subtitle': 'Conversations',
       'dash.newHeading': 'New conversation',

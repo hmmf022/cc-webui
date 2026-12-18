@@ -255,19 +255,60 @@
     return box;
   };
 
-  // 返答中の `xxx.html` を押すと、その返答の直後に埋め込む。
-  const linkHtmlPaths = (container, entryNode) => {
+  // 作業フォルダの中を指していそうなパスを、相対パスにして返す。斜線か拡張子があるものをパスとみなし、
+  // 末尾の :行番号 と / は落とす。作業フォルダの外（/clear のようなコマンドも含む）と URL は開けないので null。
+  const pathTarget = (text) => {
+    if (/[\s`'"<>|(){}*]/.test(text) || /^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return null;
+    const p = text.replace(/:\d+(:\d+)?$/, '').replace(/(.)\/+$/, '$1');
+    if (!p.includes('/') && !/\.[A-Za-z][A-Za-z0-9]{0,9}$/.test(p)) return null;
+    const relative = toRelative(p);
+    if (relative === null || relative === '' || relative.startsWith('../') || relative.startsWith('~')) return null;
+    return relative;
+  };
+
+  // 返答中の `xxx.html` を押すと、その返答の直後に埋め込む。ほかのパスは、ファイルならそれを選んだ状態で、
+  // フォルダならそのフォルダをファイルマネージャで開く。
+  const linkPaths = (container, entryNode) => {
+    const candidates = [];
     for (const code of container.querySelectorAll('code')) {
-      if (code.closest('pre')) continue;
+      if (code.closest('pre, a')) continue;
       const text = code.textContent.trim();
-      if (!HTML_PATH.test(text)) continue;
-      code.classList.add('html-link');
-      code.title = t('report.clickToShow');
-      code.addEventListener('click', () => {
-        const card = reportCard(text);
-        entryNode.after(card);
-        card.scrollIntoView({ block: 'nearest' });
+      if (HTML_PATH.test(text)) {
+        code.classList.add('html-link');
+        code.title = t('report.clickToShow');
+        code.addEventListener('click', () => {
+          const card = reportCard(text);
+          entryNode.after(card);
+          card.scrollIntoView({ block: 'nearest' });
+        });
+        continue;
+      }
+      if (!openFolderEnabled) continue;
+      const relative = pathTarget(text);
+      if (relative !== null) candidates.push([code, relative]);
+    }
+    if (candidates.length > 0) linkOpenable(candidates);
+  };
+
+  // 実在しないパスを押せる見た目にしないよう、開けるものだけをサーバに確かめてから印を付ける。
+  // 確かめられなければ印を付けない（押しても開けないより、押せない方がよい）。
+  const linkOpenable = async (candidates) => {
+    try {
+      const res = await fetch(`/api/openable-paths?${sessionQuery}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-WebUI-Token': token },
+        body: JSON.stringify({ paths: [...new Set(candidates.map(([, relative]) => relative))] }),
       });
+      if (!res.ok) return;
+      const openable = new Set((await res.json()).paths);
+      for (const [code, relative] of candidates) {
+        if (!openable.has(relative)) continue;
+        code.classList.add('html-link');
+        code.title = t('report.clickToReveal');
+        code.addEventListener('click', () => openFolder(relative));
+      }
+    } catch (e) {
+      // 通信が切れたときは印を付けないままにする。
     }
   };
   let interruptRequested = false;
@@ -814,7 +855,7 @@
         if (block.type === 'text' && block.text.trim() !== '') {
           const wrap = entry('assistant', 'Claude');
           const md = window.renderMarkdown(block.text);
-          linkHtmlPaths(md, wrap);
+          linkPaths(md, wrap);
           wrap.appendChild(md);
           append(wrap);
         } else if (block.type === 'tool_use') {

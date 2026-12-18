@@ -86,24 +86,33 @@ test('ファイル配信: 合言葉・会話・作業フォルダの内側かを
 test('フォルダを開く: 切ってあれば断る', async () => {
   const res = await server.post(`/api/open-folder?s=${id}`, {});
   assert.deepStrictEqual([res.status, res.text], [403, 'open folder disabled']);
+  const check = await server.post(`/api/openable-paths?s=${id}`, { paths: ['a.txt'] });
+  assert.deepStrictEqual([check.status, check.text], [403, 'open folder disabled']);
 });
 
-test('フォルダを開く: 作業フォルダと、その中のファイルだけを開く', async () => {
+test('フォルダを開く: 作業フォルダと、その中のファイル・フォルダだけを開く', async () => {
   const opener = await startServer({ env: { WEBUI_OPEN_FOLDER: '1' } });
   try {
     const sid = await opener.createSession();
     fs.writeFileSync(path.join(opener.dirs.work, 'f.txt'), 'x');
+    fs.mkdirSync(path.join(opener.dirs.work, 'sub'));
     assert.strictEqual((await opener.post('/api/open-folder?s=00000000-0000-0000-0000-000000000000', {})).status, 404);
     const broken = await opener.request('POST', `/api/open-folder?s=${sid}`, { raw: '[' });
     assert.deepStrictEqual([broken.status, broken.text], [400, 'bad body']);
     assert.strictEqual((await opener.post(`/api/open-folder?s=${sid}`, { path: '../x' })).status, 404);
     assert.strictEqual((await opener.post(`/api/open-folder?s=${sid}`, {})).status, 200);
     assert.strictEqual((await opener.post(`/api/open-folder?s=${sid}`, { path: 'f.txt' })).status, 200);
-    const log = await waitFor(() => (opener.openLog().split('\n').filter(Boolean).length >= 2 ? opener.openLog() : null), { what: 'open log' });
+    assert.strictEqual((await opener.post(`/api/open-folder?s=${sid}`, { path: 'sub/' })).status, 200);
+    assert.strictEqual((await opener.post(`/api/open-folder?s=${sid}`, { path: '.' })).status, 404, '作業フォルダそのものはパス指定では開かない');
+    const openable = await opener.post(`/api/openable-paths?s=${sid}`, { paths: ['f.txt', 'sub/', 'sub', 'nope.txt', '../x', '.', 1] });
+    assert.deepStrictEqual([openable.status, openable.json], [200, { paths: ['f.txt', 'sub/', 'sub'] }]);
+    assert.strictEqual((await opener.post(`/api/openable-paths?s=${sid}`, {})).status, 400);
+    const log = await waitFor(() => (opener.openLog().split('\n').filter(Boolean).length >= 3 ? opener.openLog() : null), { what: 'open log' });
     const file = path.join(opener.dirs.work, 'f.txt');
+    const sub = path.join(opener.dirs.work, 'sub');
     const wsl = /microsoft/i.test(os.release());
-    if (wsl) assert.strictEqual(log, `explorer.exe WIN:${opener.dirs.work}\nexplorer.exe /select, WIN:${file}\n`);
-    else if (process.platform === 'linux') assert.strictEqual(log, `xdg-open ${opener.dirs.work}\nxdg-open ${opener.dirs.work}\n`);
+    if (wsl) assert.strictEqual(log, `explorer.exe WIN:${opener.dirs.work}\nexplorer.exe /select, WIN:${file}\nexplorer.exe WIN:${sub}\n`);
+    else if (process.platform === 'linux') assert.strictEqual(log, `xdg-open ${opener.dirs.work}\nxdg-open ${opener.dirs.work}\nxdg-open ${sub}\n`);
 
     const other = path.join(opener.dirs.tmp, 'other');
     fs.mkdirSync(other);

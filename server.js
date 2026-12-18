@@ -647,15 +647,29 @@ async function openFolder(dir, file) {
 }
 
 // 作業フォルダからの相対パスを実体のパスにする。シンボリックリンクで外を指すものも弾くため、
-// 実体のパスで作業フォルダの内側か確かめる。内側のファイルでなければ null。
-function fileInside(cwd, relative) {
+// 実体のパスで作業フォルダの内側か確かめる。内側になければ null。
+function pathInside(cwd, relative) {
   try {
     const root = fs.realpathSync(cwd);
     const real = fs.realpathSync(path.resolve(root, relative));
-    return real.startsWith(root + path.sep) && fs.statSync(real).isFile() ? real : null;
+    return real.startsWith(root + path.sep) ? { real, stat: fs.statSync(real) } : null;
   } catch (e) {
     return null;
   }
+}
+
+function fileInside(cwd, relative) {
+  const found = pathInside(cwd, relative);
+  return found && found.stat.isFile() ? found.real : null;
+}
+
+// フォルダを開くで渡せるもの（作業フォルダの内側にあるファイルかフォルダ）。渡せなければ null。
+function openTarget(cwd, relative) {
+  const found = pathInside(cwd, relative);
+  if (!found) return null;
+  if (found.stat.isFile()) return { dir: path.dirname(found.real), file: found.real };
+  if (found.stat.isDirectory()) return { dir: found.real, file: null };
+  return null;
 }
 
 function deny(res, status, message) {
@@ -853,18 +867,39 @@ async function handleOpenFolder(req, res, url) {
     return deny(res, 400, 'bad body');
   }
   if (!isDirectory(session.cwd)) return deny(res, 400, msg(langOf(req), 'err.noFolder', { dir: session.cwd }));
-  let file = null;
+  // ファイルはそれを選んだ状態で、フォルダはそのフォルダを開く。
+  let target = { dir: session.cwd, file: null };
   if (typeof body.path === 'string') {
-    file = fileInside(session.cwd, body.path);
-    if (!file) return deny(res, 404, 'not found');
+    target = openTarget(session.cwd, body.path);
+    if (!target) return deny(res, 404, 'not found');
   }
   try {
-    await openFolder(session.cwd, file);
+    await openFolder(target.dir, target.file);
   } catch (e) {
     return deny(res, 500, e.message);
   }
   res.writeHead(200, { 'Content-Type': 'application/json' });
   return res.end('{}');
+}
+
+// 返答中のパスのうち、押して開けるものだけを返す。開けないパスを押せる見た目にしないため、画面が描く前に聞く。
+const OPENABLE_MAX = 200;
+async function handleOpenablePaths(req, res, url) {
+  if (!checkBrowserPost(req, res)) return;
+  if (!OPEN_FOLDER) return deny(res, 403, 'open folder disabled');
+  const session = findSession(url, res);
+  if (!session) return;
+  let body;
+  try {
+    body = await readJsonBody(req, 64 * 1024);
+  } catch (e) {
+    return deny(res, 400, 'bad body');
+  }
+  if (!Array.isArray(body.paths)) return deny(res, 400, 'bad body');
+  const openable = body.paths.slice(0, OPENABLE_MAX)
+    .filter((p) => typeof p === 'string' && openTarget(session.cwd, p));
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  return res.end(JSON.stringify({ paths: openable }));
 }
 
 // 待機中の claude をダッシュボードから止めてメモリを空ける。会話は残り、次の発言で --resume する。
@@ -1182,6 +1217,7 @@ async function handleRequest(req, res) {
   if (req.method === 'POST' && url.pathname === '/api/sessions/fork') return handleFork(req, res, url);
   if (req.method === 'POST' && url.pathname === '/api/model-settings') return handleModelSettings(req, res, url);
   if (req.method === 'POST' && url.pathname === '/api/open-folder') return handleOpenFolder(req, res, url);
+  if (req.method === 'POST' && url.pathname === '/api/openable-paths') return handleOpenablePaths(req, res, url);
   if (req.method === 'POST' && url.pathname === '/api/sessions/stop') return handleStop(req, res, url);
   if (req.method === 'POST' && TRASH_ACTIONS[url.pathname]) return handleTrashAction(req, res, url);
   if (req.method === 'POST' && url.pathname === '/api/sessions/add') return handleAddSession(req, res, url);
