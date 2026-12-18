@@ -70,19 +70,37 @@
     return dirs;
   };
 
+  // 候補のボタンにはフォルダ名だけを書く（フルパスだと折り返して読みにくい）。同じ名前が並ぶときは、
+  // 見分けがつくまで上のフォルダ名を足す。
+  const shortDirLabels = (dirs) => {
+    const parts = dirs.map((dir) => dir.replace(/\/+$/, '').split('/').filter(Boolean));
+    const depth = dirs.map(() => 1);
+    const label = (i) => parts[i].slice(-depth[i]).join('/') || dirs[i];
+    for (;;) {
+      const counts = new Map();
+      dirs.forEach((_, i) => counts.set(label(i), (counts.get(label(i)) || 0) + 1));
+      const clash = dirs.map((_, i) => i).filter((i) => counts.get(label(i)) > 1 && depth[i] < parts[i].length);
+      if (clash.length === 0) return dirs.map((_, i) => label(i));
+      for (const i of clash) depth[i]++;
+    }
+  };
+
   // 新しい会話の入力欄の下に出す候補（最大 5 件）。
   const renderRecentDirs = (dirs) => {
     const box = $('recent-dirs');
     box.replaceChildren(box.firstElementChild);
-    for (const dir of dirs.slice(0, 5)) {
-      const b = el('button', 'candidate', dir);
+    const shown = dirs.slice(0, 5);
+    const labels = shortDirLabels(shown);
+    shown.forEach((dir, i) => {
+      const b = el('button', 'candidate', labels[i]);
       b.type = 'button';
+      b.title = dir;
       b.addEventListener('click', () => {
         $('new-cwd').value = dir;
         $('new-cwd').focus();
       });
       box.appendChild(b);
-    }
+    });
     box.hidden = dirs.length === 0;
   };
 
