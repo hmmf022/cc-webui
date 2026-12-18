@@ -268,7 +268,8 @@
     e.preventDefault();
     const tab = window.open('', '_blank');
     try {
-      const { id } = await post('/api/sessions', { cwd: $('new-cwd').value, model: $('new-model').value, effort: $('new-effort').value });
+      const { id } = await post('/api/sessions', { cwd: $('new-cwd').value, model: $('new-model').value, effort: $('new-effort').value, name: $('new-name').value });
+      $('new-name').value = '';
       openChat(id, tab);
     } catch (err) {
       if (tab) tab.close();

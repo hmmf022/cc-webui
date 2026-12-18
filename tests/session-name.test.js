@@ -50,6 +50,21 @@ test('新しい会話には英字3文字＋数字3文字の名前を付け、最
   }
 });
 
+test('新しい会話に入れた名前を付けて -n で渡す。空なら自動、重なりと制御文字は断る', async () => {
+  const before = server.launches().length;
+  const id = await server.createSession({ name: '  受注 SQL  ' });
+  assert.strictEqual((await server.summary(id)).name, '受注 SQL', '前後の空白は落とす');
+  const launch = await waitFor(() => server.launches().find((l, i) => i >= before && nameArg(l) === '受注 SQL'), { what: 'launch' });
+  assert.ok(launch);
+
+  const taken = await server.post('/api/sessions', { name: '受注 SQL' });
+  assert.strictEqual(taken.status, 409);
+  assert.match(taken.text, /受注 SQL/);
+  assert.strictEqual((await server.post('/api/sessions', { name: 'a\nb' })).status, 400);
+  assert.strictEqual((await server.post('/api/sessions', { name: 'x'.repeat(101) })).status, 400);
+  assert.match((await server.summary(await server.createSession({ name: '   ' }))).name, /^[a-z]{3}\d{3}$/);
+});
+
 test('会話ごとに別の名前になる', async () => {
   const names = new Set();
   for (let i = 0; i < 5; i++) names.add((await server.summary(await server.createSession())).name);

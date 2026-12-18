@@ -783,7 +783,13 @@ async function handleCreateSession(req, res, url) {
   if (!isDirectory(cwd)) return deny(res, 400, msg(langOf(req), 'err.noFolder', { dir: cwd }));
   const settings = modelSettingsOf(body, modelChoices);
   if (!settings) return deny(res, 400, 'bad model or effort');
-  const session = createNewSession(cwd, settings);
+  // 名前は空なら自動で付ける。別の会話から名前を宛先にして送るときに迷わないよう、cc-webui の会話どうしでは重ねない。
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  if (name !== '') {
+    if (name.length > 100 || /[\u0000-\u001f\u007f]/.test(name)) return deny(res, 400, msg(langOf(req), 'err.badName'));
+    if ([...sessions.values()].some((s) => s.meta.name === name)) return deny(res, 409, msg(langOf(req), 'err.nameTaken', { name }));
+  }
+  const session = createNewSession(cwd, { ...settings, ...(name !== '' ? { name } : {}) });
   startProcess(session);
   notifyDashboard();
   res.writeHead(200, { 'Content-Type': 'application/json' });

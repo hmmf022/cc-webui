@@ -24,6 +24,8 @@ const MESSAGES = {
 
     'err.cwdNotAbsolute': '作業フォルダは絶対パスで指定してください',
     'err.noFolder': 'フォルダが存在しません: {dir}',
+    'err.badName': '名前に改行などの制御文字は使えません（100文字まで）',
+    'err.nameTaken': '同じ名前の会話があります: {name}',
     'err.busyCannotTrash': '応答中・許可待ちの会話はゴミ箱に移せません',
     'err.backgroundCannotTrash': 'バックグラウンドの作業が動いている会話はゴミ箱に移せません',
     'err.busyCannotStop': '応答中・許可待ちの会話は止められません',
@@ -60,6 +62,8 @@ const MESSAGES = {
 
     'err.cwdNotAbsolute': 'Specify the working folder as an absolute path',
     'err.noFolder': 'Folder does not exist: {dir}',
+    'err.badName': 'The name cannot contain control characters such as line breaks (up to 100 characters)',
+    'err.nameTaken': 'A conversation with this name already exists: {name}',
     'err.busyCannotTrash': "A conversation that is responding or waiting for you can't be moved to the trash",
     'err.backgroundCannotTrash': "A conversation with background work running can't be moved to the trash",
     'err.busyCannotStop': "A conversation that is responding or waiting for you can't be stopped",
