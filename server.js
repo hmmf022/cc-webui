@@ -634,8 +634,10 @@ function launchDetached(command, args) {
 // file を渡すと、そのファイルを選んだ状態でフォルダを開く。xdg-open には選ぶ指定がないため、
 // Linux では入っているフォルダを開くだけにする。explorer.exe の /select, とパスを 1 つの引数にすると、
 // パスに空白があるとき全体が引用符で囲まれ、エクスプローラが解釈できずに既定のフォルダを開く。
-async function openFolder(dir, file) {
-  if (process.platform === 'darwin') return launchDetached('open', file ? ['-R', file] : [dir]);
+// macOS の open は、フォルダでも Foo.app のようなアプリの束だと起動してしまう。返答中のパスから来た
+// フォルダ（inner）は、中を開かずに -R で親フォルダの中に選んだ状態で出す。
+async function openFolder(dir, file, inner = false) {
+  if (process.platform === 'darwin') return launchDetached('open', file || inner ? ['-R', file || dir] : [dir]);
   if (process.platform === 'win32') return launchDetached('explorer.exe', file ? ['/select,', file] : [dir]);
   if (/microsoft/i.test(os.release())) {
     const winPath = await new Promise((resolve, reject) => {
@@ -668,7 +670,7 @@ function openTarget(cwd, relative) {
   const found = pathInside(cwd, relative);
   if (!found) return null;
   if (found.stat.isFile()) return { dir: path.dirname(found.real), file: found.real };
-  if (found.stat.isDirectory()) return { dir: found.real, file: null };
+  if (found.stat.isDirectory()) return { dir: found.real, file: null, inner: true };
   return null;
 }
 
@@ -880,7 +882,7 @@ async function handleOpenFolder(req, res, url) {
     if (!target) return deny(res, 404, 'not found');
   }
   try {
-    await openFolder(target.dir, target.file);
+    await openFolder(target.dir, target.file, target.inner);
   } catch (e) {
     return deny(res, 500, e.message);
   }
